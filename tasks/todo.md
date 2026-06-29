@@ -4,7 +4,7 @@ Status: Draft plan awaiting human approval
 
 ## Phase 1: Desktop Foundation
 
-- [ ] T01: Scaffold Tauri React App
+- [x] T01: Scaffold Tauri React App
 - [ ] T02: Add Quality Gates And Test Harnesses
 - [ ] T03: Implement App Shell And Navigation Skeleton
 - [ ] Checkpoint: Foundation reviewed

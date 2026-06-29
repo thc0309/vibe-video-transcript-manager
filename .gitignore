@@ -6,6 +6,15 @@
 .codex/tmp/
 .codex/*.local.toml
 .github/
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+*.local
 
 # IDE
 .idea/
