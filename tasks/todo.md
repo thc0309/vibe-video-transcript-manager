@@ -26,7 +26,7 @@ Status: Draft plan awaiting human approval
 
 ## Phase 4: Processing Queue And Local Transcription
 
-- [ ] T11: Implement Processing Queue State Machine
+- [x] T11: Implement Processing Queue State Machine
 - [ ] T12: Run FFmpeg Audio Extraction
 - [ ] T13: Add Audio Chunking With Overlap
 - [ ] T14: Invoke whisper.cpp And Persist Raw Transcript

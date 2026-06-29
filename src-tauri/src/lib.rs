@@ -5,6 +5,10 @@ pub mod storage;
 
 use std::path::PathBuf;
 
+use db::jobs::{
+    list_processing_jobs as list_database_processing_jobs,
+    transition_processing_job as transition_database_processing_job, JobStatus, ProcessingJob,
+};
 use db::videos::{
     discover_video_folder as discover_database_video_folder,
     import_copied_video as insert_copied_video, import_linked_video as insert_linked_video,
@@ -93,6 +97,14 @@ pub struct ApiKeyInput {
 enum ImportStorageMode {
     Linked,
     Copied,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct QueueTransitionInput {
+    job_id: String,
+    next_status: JobStatus,
+    error_message: Option<String>,
 }
 
 #[tauri::command]
@@ -209,6 +221,25 @@ fn import_video_folder(
 #[tauri::command]
 fn list_library_videos(app: tauri::AppHandle) -> Result<Vec<VideoRecord>, String> {
     list_database_videos(library_database_path(&app)?).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn list_processing_jobs(app: tauri::AppHandle) -> Result<Vec<ProcessingJob>, String> {
+    list_database_processing_jobs(library_database_path(&app)?).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn transition_processing_job(
+    app: tauri::AppHandle,
+    input: QueueTransitionInput,
+) -> Result<ProcessingJob, String> {
+    transition_database_processing_job(
+        library_database_path(&app)?,
+        &input.job_id,
+        input.next_status,
+        input.error_message,
+    )
+    .map_err(|error| error.to_string())
 }
 
 fn settings_file_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -332,7 +363,9 @@ pub fn run() {
             import_video,
             discover_video_folder,
             import_video_folder,
-            list_library_videos
+            list_library_videos,
+            list_processing_jobs,
+            transition_processing_job
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -5,8 +5,12 @@ use std::path::{Path, PathBuf};
 use rusqlite::{params, Connection};
 
 const INITIAL_SCHEMA: &str = include_str!("../../migrations/001_initial_schema.sql");
+const PROCESSING_JOBS_SCHEMA: &str = include_str!("../../migrations/002_processing_jobs.sql");
 
-const MIGRATIONS: &[(i64, &str, &str)] = &[(1, "initial_schema", INITIAL_SCHEMA)];
+const MIGRATIONS: &[(i64, &str, &str)] = &[
+    (1, "initial_schema", INITIAL_SCHEMA),
+    (2, "processing_jobs", PROCESSING_JOBS_SCHEMA),
+];
 
 pub const DEFAULT_CATEGORIES: &[&str] = &[
     "Education",
@@ -162,6 +166,7 @@ mod tests {
             "summaries_fts",
             "video_notes_fts",
             "keywords_fts",
+            "processing_jobs",
         ] {
             assert!(table_exists(&connection, table).expect("inspect sqlite schema"));
         }

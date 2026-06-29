@@ -6,6 +6,7 @@ import { Dashboard } from "../features/dashboard/Dashboard";
 import { ImportScreen } from "../features/import/ImportScreen";
 import { LibraryScreen } from "../features/library/LibraryScreen";
 import { PlaceholderScreen } from "../features/placeholders/PlaceholderScreen";
+import { QueueScreen } from "../features/queue/QueueScreen";
 import { SettingsScreen } from "../features/settings/SettingsScreen";
 import { type AppRouteId, getRouteById } from "./routes";
 
@@ -28,8 +29,9 @@ export function AppShell() {
             )}
             {activeRouteId === "import" && <ImportScreen />}
             {activeRouteId === "library" && <LibraryScreen />}
+            {activeRouteId === "queue" && <QueueScreen />}
             {activeRouteId === "settings" && <SettingsScreen />}
-            {!["dashboard", "import", "library", "settings"].includes(
+            {!["dashboard", "import", "library", "queue", "settings"].includes(
               activeRouteId,
             ) && <PlaceholderScreen route={activeRoute} />}
           </main>

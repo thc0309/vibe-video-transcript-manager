@@ -96,6 +96,28 @@ export interface FolderImportSummary {
   skipped: SkippedImportFile[];
 }
 
+export type JobStatus =
+  | "pending"
+  | "extracting_audio"
+  | "transcribing"
+  | "waiting_review"
+  | "transcript_approved"
+  | "summarizing"
+  | "completed"
+  | "failed"
+  | "cancelled";
+
+export interface ProcessingJob {
+  id: string;
+  videoId: string;
+  status: JobStatus;
+  currentStep: string;
+  progressPercent: number;
+  errorMessage: string | null;
+  attempts: number;
+  updatedAt: string;
+}
+
 export async function chooseLibraryFolder() {
   if (!isTauriAvailable()) {
     return null;
@@ -227,6 +249,28 @@ export function listLibraryVideos() {
   }
 
   return invoke<VideoSummary[]>("list_library_videos");
+}
+
+export function listProcessingJobs() {
+  if (!isTauriAvailable()) {
+    return Promise.resolve([] satisfies ProcessingJob[]);
+  }
+
+  return invoke<ProcessingJob[]>("list_processing_jobs");
+}
+
+export function transitionProcessingJob(
+  jobId: string,
+  nextStatus: JobStatus,
+  errorMessage?: string,
+) {
+  if (!isTauriAvailable()) {
+    return Promise.reject(new Error("Desktop runtime unavailable"));
+  }
+
+  return invoke<ProcessingJob>("transition_processing_job", {
+    input: { jobId, nextStatus, errorMessage },
+  });
 }
 
 function isTauriAvailable() {
