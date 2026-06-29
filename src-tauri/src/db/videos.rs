@@ -1,4 +1,6 @@
 use std::fmt;
+use std::fs::{self, File, OpenOptions};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -8,6 +10,7 @@ use serde::Serialize;
 use crate::db::migrations::{create_empty_library_database, DbError};
 
 pub const LINKED_STORAGE_MODE: &str = "linked";
+pub const COPIED_STORAGE_MODE: &str = "copied";
 pub const PENDING_STATUS: &str = "pending";
 
 const SUPPORTED_VIDEO_EXTENSIONS: &[&str] = &["mp4", "mov", "mkv", "webm", "m4v", "avi"];
@@ -31,6 +34,8 @@ pub enum VideoImportError {
     SourceMissing(PathBuf),
     SourceIsDirectory(PathBuf),
     UnsupportedExtension(PathBuf),
+    CopyDestinationExists(PathBuf),
+    Io(std::io::Error),
 }
 
 impl fmt::Display for VideoImportError {
@@ -55,6 +60,14 @@ impl fmt::Display for VideoImportError {
                     path.display()
                 )
             }
+            Self::CopyDestinationExists(path) => {
+                write!(
+                    formatter,
+                    "copy destination already exists: {}",
+                    path.display()
+                )
+            }
+            Self::Io(error) => write!(formatter, "video file operation failed: {error}"),
         }
     }
 }
@@ -73,6 +86,12 @@ impl From<rusqlite::Error> for VideoImportError {
     }
 }
 
+impl From<std::io::Error> for VideoImportError {
+    fn from(error: std::io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
 pub type VideoImportResult<T> = Result<T, VideoImportError>;
 
 pub fn import_linked_video(
@@ -84,30 +103,35 @@ pub fn import_linked_video(
 
     let connection = create_empty_library_database(database_path)?;
     let id = new_video_id();
-    let title = source_path
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .filter(|stem| !stem.trim().is_empty())
-        .unwrap_or("Untitled video")
-        .to_string();
-    let source_path_string = source_path.display().to_string();
 
-    connection.execute(
-        "INSERT INTO videos (
-            id,
-            title,
-            source_path,
-            library_path,
-            storage_mode,
-            status
-        ) VALUES (?1, ?2, ?3, NULL, ?4, ?5)",
-        params![
-            id,
-            title,
-            source_path_string,
-            LINKED_STORAGE_MODE,
-            PENDING_STATUS
-        ],
+    insert_video(&connection, &id, source_path, None, LINKED_STORAGE_MODE)?;
+    get_video_by_id(&connection, &id)?.ok_or(rusqlite::Error::QueryReturnedNoRows.into())
+}
+
+pub fn import_copied_video(
+    database_path: impl AsRef<Path>,
+    library_root: impl AsRef<Path>,
+    source_path: impl AsRef<Path>,
+) -> VideoImportResult<VideoRecord> {
+    let source_path = source_path.as_ref();
+    validate_video_source(source_path)?;
+
+    let connection = create_empty_library_database(database_path)?;
+    let id = new_video_id();
+    let extension = source_path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .expect("validated video source should have extension");
+    let video_folder = library_root.as_ref().join("videos").join(&id);
+    let library_path = video_folder.join(format!("original.{extension}"));
+
+    copy_source_to_destination(source_path, &library_path)?;
+    insert_video(
+        &connection,
+        &id,
+        source_path,
+        Some(library_path.as_path()),
+        COPIED_STORAGE_MODE,
     )?;
 
     get_video_by_id(&connection, &id)?.ok_or(rusqlite::Error::QueryReturnedNoRows.into())
@@ -123,6 +147,60 @@ pub fn list_videos(database_path: impl AsRef<Path>) -> VideoImportResult<Vec<Vid
     let rows = statement.query_map([], read_video_record)?;
 
     rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+}
+
+fn insert_video(
+    connection: &Connection,
+    id: &str,
+    source_path: &Path,
+    library_path: Option<&Path>,
+    storage_mode: &str,
+) -> VideoImportResult<()> {
+    connection.execute(
+        "INSERT INTO videos (
+            id,
+            title,
+            source_path,
+            library_path,
+            storage_mode,
+            status
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            id,
+            title_from_path(source_path),
+            source_path.display().to_string(),
+            library_path.map(|path| path.display().to_string()),
+            storage_mode,
+            PENDING_STATUS
+        ],
+    )?;
+
+    Ok(())
+}
+
+fn copy_source_to_destination(
+    source_path: &Path,
+    destination_path: &Path,
+) -> VideoImportResult<()> {
+    if destination_path.exists() {
+        return Err(VideoImportError::CopyDestinationExists(
+            destination_path.to_path_buf(),
+        ));
+    }
+
+    if let Some(parent) = destination_path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+
+    let mut source = File::open(source_path)?;
+    let mut destination = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(destination_path)?;
+
+    io::copy(&mut source, &mut destination)?;
+
+    Ok(())
 }
 
 fn validate_video_source(path: &Path) -> VideoImportResult<()> {
@@ -147,6 +225,14 @@ fn validate_video_source(path: &Path) -> VideoImportResult<()> {
     }
 
     Ok(())
+}
+
+fn title_from_path(path: &Path) -> String {
+    path.file_stem()
+        .and_then(|stem| stem.to_str())
+        .filter(|stem| !stem.trim().is_empty())
+        .unwrap_or("Untitled video")
+        .to_string()
 }
 
 fn get_video_by_id(
@@ -201,6 +287,17 @@ mod tests {
         ))
     }
 
+    fn unique_temp_dir(name: &str) -> PathBuf {
+        let unique_suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system time should be after unix epoch")
+            .as_nanos();
+
+        std::env::temp_dir().join(format!(
+            "vibe-video-transcript-manager-{name}-{unique_suffix}"
+        ))
+    }
+
     #[test]
     fn import_linked_video_inserts_pending_linked_record() {
         let database_path = unique_temp_path("library", "sqlite");
@@ -250,5 +347,53 @@ mod tests {
         assert!(matches!(error, VideoImportError::UnsupportedExtension(_)));
 
         fs::remove_file(video_path).expect("remove temporary text file");
+    }
+
+    #[test]
+    fn import_copied_video_creates_library_original_without_touching_source() {
+        let library_root = unique_temp_dir("library-root");
+        let database_path = library_root.join("database.sqlite");
+        let video_path = unique_temp_path("sample-copy", "mp4");
+        fs::write(&video_path, b"original bytes").expect("write sample video");
+
+        let record = import_copied_video(&database_path, &library_root, &video_path)
+            .expect("import copied video");
+        let library_path = PathBuf::from(record.library_path.clone().expect("library path"));
+
+        assert_eq!(record.source_path, video_path.display().to_string());
+        assert_eq!(record.storage_mode, COPIED_STORAGE_MODE);
+        assert_eq!(record.status, PENDING_STATUS);
+        assert_eq!(
+            fs::read(&library_path).expect("read copied video"),
+            b"original bytes"
+        );
+        assert_eq!(
+            fs::read(&video_path).expect("read source video"),
+            b"original bytes"
+        );
+        assert!(library_path.starts_with(library_root.join("videos").join(&record.id)));
+
+        fs::remove_dir_all(library_root).expect("remove temporary library");
+        fs::remove_file(video_path).expect("remove temporary video");
+    }
+
+    #[test]
+    fn copy_source_to_destination_never_overwrites_existing_file() {
+        let source_path = unique_temp_path("source", "mp4");
+        let destination_path = unique_temp_path("destination", "mp4");
+        fs::write(&source_path, b"new bytes").expect("write source video");
+        fs::write(&destination_path, b"existing bytes").expect("write destination video");
+
+        let error = copy_source_to_destination(&source_path, &destination_path)
+            .expect_err("reject existing destination");
+
+        assert!(matches!(error, VideoImportError::CopyDestinationExists(_)));
+        assert_eq!(
+            fs::read(&destination_path).expect("read destination video"),
+            b"existing bytes"
+        );
+
+        fs::remove_file(source_path).expect("remove temporary source");
+        fs::remove_file(destination_path).expect("remove temporary destination");
     }
 }

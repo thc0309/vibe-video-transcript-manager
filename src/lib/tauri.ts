@@ -74,6 +74,8 @@ export interface VideoSummary {
   importedAt: string;
 }
 
+export type ImportStorageMode = VideoSummary["storageMode"];
+
 export async function chooseLibraryFolder() {
   if (!isTauriAvailable()) {
     return null;
@@ -156,6 +158,14 @@ export function importLinkedVideo(path: string) {
   }
 
   return invoke<VideoSummary>("import_linked_video", { path });
+}
+
+export function importVideo(path: string, storageMode: ImportStorageMode) {
+  if (!isTauriAvailable()) {
+    return Promise.reject(new Error("Desktop runtime unavailable"));
+  }
+
+  return invoke<VideoSummary>("import_video", { path, storageMode });
 }
 
 export function listLibraryVideos() {

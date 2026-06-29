@@ -2,13 +2,14 @@ import { useState } from "react";
 
 import {
   chooseVideoFile,
-  importLinkedVideo,
+  importVideo,
+  type ImportStorageMode,
   type VideoSummary,
 } from "../../lib/tauri";
 
 export interface ImportApi {
   chooseVideoFile: () => Promise<string | null>;
-  importLinkedVideo: (path: string) => Promise<VideoSummary>;
+  importVideo: (path: string, storageMode: ImportStorageMode) => Promise<VideoSummary>;
 }
 
 interface ImportScreenProps {
@@ -17,11 +18,12 @@ interface ImportScreenProps {
 
 const defaultApi: ImportApi = {
   chooseVideoFile,
-  importLinkedVideo,
+  importVideo,
 };
 
 export function ImportScreen({ api = defaultApi }: ImportScreenProps) {
   const [selectedPath, setSelectedPath] = useState("");
+  const [storageMode, setStorageMode] = useState<ImportStorageMode>("linked");
   const [importedVideo, setImportedVideo] = useState<VideoSummary | null>(null);
   const [status, setStatus] = useState("No video selected");
   const [isBusy, setIsBusy] = useState(false);
@@ -39,9 +41,9 @@ export function ImportScreen({ api = defaultApi }: ImportScreenProps) {
       }
 
       setSelectedPath(path);
-      setStatus("Importing linked video");
+      setStatus(storageMode === "linked" ? "Importing linked video" : "Copying video");
 
-      const video = await api.importLinkedVideo(path);
+      const video = await api.importVideo(path, storageMode);
       setImportedVideo(video);
       setStatus("Video imported");
     } catch (error) {
@@ -62,14 +64,33 @@ export function ImportScreen({ api = defaultApi }: ImportScreenProps) {
             Import Video
           </h3>
         </div>
-        <button
-          className="h-10 shrink-0 rounded-md bg-slate-950 px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-500"
-          disabled={isBusy}
-          onClick={handleChooseVideo}
-          type="button"
-        >
-          {isBusy ? "Working" : "Choose video"}
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <label
+            className="flex h-10 items-center gap-2 rounded-md border border-stone-300 bg-white px-3 text-sm font-semibold text-slate-900"
+            htmlFor="import-storage-mode"
+          >
+            Mode
+            <select
+              className="bg-white text-sm font-normal outline-none"
+              id="import-storage-mode"
+              onChange={(event) =>
+                setStorageMode(event.target.value as ImportStorageMode)
+              }
+              value={storageMode}
+            >
+              <option value="linked">Linked</option>
+              <option value="copied">Copied</option>
+            </select>
+          </label>
+          <button
+            className="h-10 shrink-0 rounded-md bg-slate-950 px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-500"
+            disabled={isBusy}
+            onClick={handleChooseVideo}
+            type="button"
+          >
+            {isBusy ? "Working" : "Choose video"}
+          </button>
+        </div>
       </div>
 
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
@@ -82,8 +103,14 @@ export function ImportScreen({ api = defaultApi }: ImportScreenProps) {
           {importedVideo && (
             <div className="mt-4 grid gap-2 md:grid-cols-3">
               <ImportMetric label="Title" value={importedVideo.title} />
-              <ImportMetric label="Mode" value="Linked" />
-              <ImportMetric label="Status" value={formatStatus(importedVideo.status)} />
+              <ImportMetric
+                label="Mode"
+                value={formatMode(importedVideo.storageMode)}
+              />
+              <ImportMetric
+                label="Status"
+                value={formatStatus(importedVideo.status)}
+              />
             </div>
           )}
         </section>
@@ -113,6 +140,10 @@ function ImportMetric({ label, value }: ImportMetricProps) {
       </p>
     </div>
   );
+}
+
+function formatMode(mode: ImportStorageMode) {
+  return mode === "linked" ? "Linked" : "Copied";
 }
 
 function formatStatus(status: string) {
