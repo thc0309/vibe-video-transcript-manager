@@ -1,12 +1,15 @@
 pub mod db;
+pub mod secrets;
 pub mod settings;
 pub mod storage;
 
 use std::path::PathBuf;
 
-use serde::Serialize;
-use settings::library::{
-    load_library_settings as load_settings_file, save_library_settings, LibrarySettings,
+use secrets::{ApiKeyStatus, ApiKeyUpdate, SecretProvider, SecretStore, StubSecretStore};
+use serde::{Deserialize, Serialize};
+use settings::app::{
+    load_app_settings as load_settings_file, save_app_settings as save_settings_file,
+    validate_processing_settings, AppSettings, DefaultProvider, SettingsValidation, StorageMode,
 };
 use storage::library::{initialize_library_folder as prepare_library_folder, LibraryFolders};
 use tauri::Manager;
@@ -32,6 +35,53 @@ pub struct LibrarySettingsSummary {
     pub library_folder: String,
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppSettingsSummary {
+    pub library_folder: Option<String>,
+    pub ffmpeg_path: Option<String>,
+    pub whisper_cpp_path: Option<String>,
+    pub model_path: Option<String>,
+    pub default_provider: DefaultProvider,
+    pub allow_cloud_summarization: bool,
+    pub storage_mode: StorageMode,
+    pub cleanup_temp_files: bool,
+    pub chunk_length_seconds: u32,
+    pub chunk_overlap_seconds: u32,
+    pub api_keys: ApiKeyStatusSummary,
+    pub validation: SettingsValidation,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApiKeyStatusSummary {
+    pub openai_configured: bool,
+    pub gemini_configured: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppSettingsInput {
+    pub library_folder: Option<String>,
+    pub ffmpeg_path: Option<String>,
+    pub whisper_cpp_path: Option<String>,
+    pub model_path: Option<String>,
+    pub default_provider: DefaultProvider,
+    pub allow_cloud_summarization: bool,
+    pub storage_mode: StorageMode,
+    pub cleanup_temp_files: bool,
+    pub chunk_length_seconds: u32,
+    pub chunk_overlap_seconds: u32,
+    pub api_keys: Option<ApiKeyInput>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApiKeyInput {
+    pub openai: Option<String>,
+    pub gemini: Option<String>,
+}
+
 #[tauri::command]
 fn initialize_library_folder(
     app: tauri::AppHandle,
@@ -39,12 +89,11 @@ fn initialize_library_folder(
 ) -> Result<LibraryFolderSummary, String> {
     let library_path = PathBuf::from(path);
     let folders = prepare_library_folder(&library_path).map_err(|error| error.to_string())?;
-    let settings = LibrarySettings {
-        library_folder: library_path,
-    };
+    let settings_path = settings_file_path(&app)?;
+    let mut settings = load_settings_file(&settings_path).map_err(|error| error.to_string())?;
+    settings.library_folder = Some(library_path);
 
-    save_library_settings(settings_file_path(&app)?, &settings)
-        .map_err(|error| error.to_string())?;
+    save_settings_file(&settings_path, &settings).map_err(|error| error.to_string())?;
 
     Ok(folders.into())
 }
@@ -52,8 +101,41 @@ fn initialize_library_folder(
 #[tauri::command]
 fn load_library_settings(app: tauri::AppHandle) -> Result<Option<LibrarySettingsSummary>, String> {
     load_settings_file(settings_file_path(&app)?)
-        .map(|settings| settings.map(Into::into))
+        .map(|settings| settings.library_folder.map(LibrarySettingsSummary::from))
         .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn load_app_settings(app: tauri::AppHandle) -> Result<AppSettingsSummary, String> {
+    load_settings_file(settings_file_path(&app)?)
+        .map(|settings| AppSettingsSummary::from_settings(settings, ApiKeyStatus::default()))
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn save_app_settings(
+    app: tauri::AppHandle,
+    input: AppSettingsInput,
+) -> Result<AppSettingsSummary, String> {
+    let settings_path = settings_file_path(&app)?;
+    let mut existing = load_settings_file(&settings_path).map_err(|error| error.to_string())?;
+
+    existing.library_folder =
+        normalize_optional_path(input.library_folder).or(existing.library_folder);
+    existing.ffmpeg_path = normalize_optional_path(input.ffmpeg_path);
+    existing.whisper_cpp_path = normalize_optional_path(input.whisper_cpp_path);
+    existing.model_path = normalize_optional_path(input.model_path);
+    existing.default_provider = input.default_provider;
+    existing.allow_cloud_summarization = input.allow_cloud_summarization;
+    existing.storage_mode = input.storage_mode;
+    existing.cleanup_temp_files = input.cleanup_temp_files;
+    existing.chunk_length_seconds = input.chunk_length_seconds;
+    existing.chunk_overlap_seconds = input.chunk_overlap_seconds;
+
+    let key_status = save_api_key_inputs(input.api_keys);
+    save_settings_file(&settings_path, &existing).map_err(|error| error.to_string())?;
+
+    Ok(AppSettingsSummary::from_settings(existing, key_status))
 }
 
 fn settings_file_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -78,10 +160,10 @@ impl From<LibraryFolders> for LibraryFolderSummary {
     }
 }
 
-impl From<LibrarySettings> for LibrarySettingsSummary {
-    fn from(settings: LibrarySettings) -> Self {
+impl From<PathBuf> for LibrarySettingsSummary {
+    fn from(library_folder: PathBuf) -> Self {
         Self {
-            library_folder: display_path(settings.library_folder),
+            library_folder: display_path(library_folder),
         }
     }
 }
@@ -90,13 +172,77 @@ fn display_path(path: PathBuf) -> String {
     path.display().to_string()
 }
 
+impl AppSettingsSummary {
+    fn from_settings(settings: AppSettings, api_key_status: ApiKeyStatus) -> Self {
+        Self {
+            library_folder: settings.library_folder.clone().map(display_path),
+            ffmpeg_path: settings.ffmpeg_path.clone().map(display_path),
+            whisper_cpp_path: settings.whisper_cpp_path.clone().map(display_path),
+            model_path: settings.model_path.clone().map(display_path),
+            default_provider: settings.default_provider,
+            allow_cloud_summarization: settings.allow_cloud_summarization,
+            storage_mode: settings.storage_mode,
+            cleanup_temp_files: settings.cleanup_temp_files,
+            chunk_length_seconds: settings.chunk_length_seconds,
+            chunk_overlap_seconds: settings.chunk_overlap_seconds,
+            api_keys: api_key_status.into(),
+            validation: validate_processing_settings(&settings),
+        }
+    }
+}
+
+impl From<ApiKeyStatus> for ApiKeyStatusSummary {
+    fn from(status: ApiKeyStatus) -> Self {
+        Self {
+            openai_configured: status.openai_configured,
+            gemini_configured: status.gemini_configured,
+        }
+    }
+}
+
+fn normalize_optional_path(path: Option<String>) -> Option<PathBuf> {
+    path.and_then(|path| {
+        let trimmed = path.trim();
+
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(trimmed))
+        }
+    })
+}
+
+fn save_api_key_inputs(input: Option<ApiKeyInput>) -> ApiKeyStatus {
+    let mut store = StubSecretStore::default();
+
+    if let Some(input) = input {
+        if let Some(secret) = input.openai {
+            store.save_api_key(ApiKeyUpdate {
+                provider: SecretProvider::Openai,
+                secret,
+            });
+        }
+
+        if let Some(secret) = input.gemini {
+            store.save_api_key(ApiKeyUpdate {
+                provider: SecretProvider::Gemini,
+                secret,
+            });
+        }
+    }
+
+    store.status()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             initialize_library_folder,
-            load_library_settings
+            load_library_settings,
+            load_app_settings,
+            save_app_settings
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

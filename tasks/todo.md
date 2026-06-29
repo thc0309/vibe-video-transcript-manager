@@ -13,7 +13,7 @@ Status: Draft plan awaiting human approval
 
 - [x] T04: Create SQLite Schema And Migration Runner
 - [x] T05: Implement Library Folder Settings
-- [ ] T06: Add Tool Path And Privacy Settings
+- [x] T06: Add Tool Path And Privacy Settings
 - [ ] Checkpoint: Storage and settings reviewed
 
 ## Phase 3: Import And Library Browsing

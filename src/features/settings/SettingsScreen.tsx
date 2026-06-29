@@ -1,27 +1,37 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import {
   chooseLibraryFolder,
   initializeLibraryFolder,
+  loadAppSettings,
   loadLibrarySettings,
+  saveAppSettings,
+  type AppSettingsInput,
+  type AppSettingsSummary,
+  type DefaultProvider,
   type LibraryFolderSummary,
   type LibrarySettingsSummary,
+  type StorageMode,
 } from "../../lib/tauri";
 
-export interface LibraryFolderApi {
+export interface SettingsApi {
   chooseLibraryFolder: () => Promise<string | null>;
   initializeLibraryFolder: (path: string) => Promise<LibraryFolderSummary>;
   loadLibrarySettings: () => Promise<LibrarySettingsSummary | null>;
+  loadAppSettings: () => Promise<AppSettingsSummary>;
+  saveAppSettings: (settings: AppSettingsInput) => Promise<AppSettingsSummary>;
 }
 
 interface SettingsScreenProps {
-  api?: LibraryFolderApi;
+  api?: SettingsApi;
 }
 
-const defaultApi: LibraryFolderApi = {
+const defaultApi: SettingsApi = {
   chooseLibraryFolder,
   initializeLibraryFolder,
   loadLibrarySettings,
+  loadAppSettings,
+  saveAppSettings,
 };
 
 const folderRows: Array<{
@@ -38,25 +48,52 @@ const folderRows: Array<{
 ];
 
 export function SettingsScreen({ api }: SettingsScreenProps) {
-  const libraryApi = useMemo(() => api ?? defaultApi, [api]);
-  const [selectedPath, setSelectedPath] = useState("");
+  const settingsApi = useMemo(() => api ?? defaultApi, [api]);
+  const [libraryPath, setLibraryPath] = useState("");
   const [libraryFolders, setLibraryFolders] =
     useState<LibraryFolderSummary | null>(null);
+  const [ffmpegPath, setFfmpegPath] = useState("");
+  const [whisperCppPath, setWhisperCppPath] = useState("");
+  const [modelPath, setModelPath] = useState("");
+  const [defaultProvider, setDefaultProvider] =
+    useState<DefaultProvider>("unset");
+  const [storageMode, setStorageMode] = useState<StorageMode>("link");
+  const [allowCloudSummarization, setAllowCloudSummarization] = useState(false);
+  const [cleanupTempFiles, setCleanupTempFiles] = useState(true);
+  const [chunkLengthSeconds, setChunkLengthSeconds] = useState(600);
+  const [chunkOverlapSeconds, setChunkOverlapSeconds] = useState(10);
+  const [openaiKey, setOpenaiKey] = useState("");
+  const [geminiKey, setGeminiKey] = useState("");
+  const [validationErrors, setValidationErrors] = useState<string[]>([]);
   const [status, setStatus] = useState("No library folder selected");
   const [isBusy, setIsBusy] = useState(false);
+
+  function applySettings(settings: AppSettingsSummary) {
+    setLibraryPath(settings.libraryFolder ?? "");
+    setFfmpegPath(settings.ffmpegPath ?? "");
+    setWhisperCppPath(settings.whisperCppPath ?? "");
+    setModelPath(settings.modelPath ?? "");
+    setDefaultProvider(settings.defaultProvider);
+    setStorageMode(settings.storageMode);
+    setAllowCloudSummarization(settings.allowCloudSummarization);
+    setCleanupTempFiles(settings.cleanupTempFiles);
+    setChunkLengthSeconds(settings.chunkLengthSeconds);
+    setChunkOverlapSeconds(settings.chunkOverlapSeconds);
+    setValidationErrors(settings.validation.errors);
+  }
 
   useEffect(() => {
     let isCurrent = true;
 
-    void libraryApi
-      .loadLibrarySettings()
+    void settingsApi
+      .loadAppSettings()
       .then((settings) => {
-        if (!isCurrent || !settings) {
+        if (!isCurrent) {
           return;
         }
 
-        setSelectedPath(settings.libraryFolder);
-        setStatus("Library folder saved");
+        applySettings(settings);
+        setStatus(settings.libraryFolder ? "Settings loaded" : "No library folder selected");
       })
       .catch(() => {
         if (isCurrent) {
@@ -67,28 +104,61 @@ export function SettingsScreen({ api }: SettingsScreenProps) {
     return () => {
       isCurrent = false;
     };
-  }, [libraryApi]);
+  }, [settingsApi]);
 
   async function handleChooseFolder() {
     setIsBusy(true);
     setStatus("Opening folder picker");
 
     try {
-      const path = await libraryApi.chooseLibraryFolder();
+      const path = await settingsApi.chooseLibraryFolder();
 
       if (!path) {
-        setStatus(selectedPath ? "Library folder saved" : "No library folder selected");
+        setStatus(libraryPath ? "Settings loaded" : "No library folder selected");
         return;
       }
 
-      setSelectedPath(path);
+      setLibraryPath(path);
       setStatus("Checking folder");
 
-      const folders = await libraryApi.initializeLibraryFolder(path);
+      const folders = await settingsApi.initializeLibraryFolder(path);
       setLibraryFolders(folders);
       setStatus("Library initialized");
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "Library setup failed");
+    } finally {
+      setIsBusy(false);
+    }
+  }
+
+  async function handleSaveSettings() {
+    setIsBusy(true);
+    setStatus("Saving settings");
+
+    try {
+      const savedSettings = await settingsApi.saveAppSettings({
+        libraryFolder: libraryPath,
+        ffmpegPath,
+        whisperCppPath,
+        modelPath,
+        defaultProvider,
+        allowCloudSummarization,
+        storageMode,
+        cleanupTempFiles,
+        chunkLengthSeconds,
+        chunkOverlapSeconds,
+        apiKeys: {
+          openai: openaiKey,
+          gemini: geminiKey,
+        },
+      });
+
+      applySettings(savedSettings);
+      setOpenaiKey("");
+      setGeminiKey("");
+      setStatus("Settings saved");
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "Settings save failed");
     } finally {
       setIsBusy(false);
     }
@@ -103,51 +173,272 @@ export function SettingsScreen({ api }: SettingsScreenProps) {
           </p>
           <h3 className="mt-1 text-2xl font-semibold text-slate-950">Settings</h3>
         </div>
-        <button
-          className="h-10 shrink-0 rounded-md bg-slate-950 px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-500"
-          disabled={isBusy}
-          onClick={handleChooseFolder}
-          type="button"
-        >
-          {isBusy ? "Working" : "Choose folder"}
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button
+            className="h-10 shrink-0 rounded-md border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-900 shadow-sm transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:text-slate-500"
+            disabled={isBusy}
+            onClick={handleChooseFolder}
+            type="button"
+          >
+            {isBusy ? "Working" : "Choose folder"}
+          </button>
+          <button
+            className="h-10 shrink-0 rounded-md bg-slate-950 px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-500"
+            disabled={isBusy}
+            onClick={handleSaveSettings}
+            type="button"
+          >
+            Save settings
+          </button>
+        </div>
       </div>
 
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
-        <section className="rounded-md border border-stone-300 bg-white p-4 shadow-sm">
-          <div className="flex flex-col gap-3">
-            <div>
-              <p className="text-sm font-semibold text-slate-950">Library folder</p>
-              <p className="mt-2 break-all rounded-md border border-stone-200 bg-stone-50 px-3 py-2 text-sm text-slate-700">
-                {selectedPath || "None"}
-              </p>
+        <div className="flex min-w-0 flex-col gap-4">
+          <section className="rounded-md border border-stone-300 bg-white p-4 shadow-sm">
+            <div className="flex flex-col gap-3">
+              <div>
+                <p className="text-sm font-semibold text-slate-950">Library folder</p>
+                <p className="mt-2 break-all rounded-md border border-stone-200 bg-stone-50 px-3 py-2 text-sm text-slate-700">
+                  {libraryPath || "None"}
+                </p>
+              </div>
+
+              <div className="grid gap-2 sm:grid-cols-2">
+                {folderRows.map((row) => (
+                  <div
+                    className="min-w-0 rounded-md border border-stone-200 bg-stone-50 px-3 py-2"
+                    key={row.label}
+                  >
+                    <p className="text-xs font-semibold uppercase text-slate-500">
+                      {row.label}
+                    </p>
+                    <p className="mt-1 break-all text-sm text-slate-800">
+                      {libraryFolders ? row.getPath(libraryFolders) : "Pending"}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </section>
+
+          <section className="rounded-md border border-stone-300 bg-white p-4 shadow-sm">
+            <div className="grid gap-3 lg:grid-cols-3">
+              <PathInput
+                id="ffmpeg-path"
+                label="FFmpeg path"
+                onChange={setFfmpegPath}
+                value={ffmpegPath}
+              />
+              <PathInput
+                id="whisper-path"
+                label="whisper.cpp path"
+                onChange={setWhisperCppPath}
+                value={whisperCppPath}
+              />
+              <PathInput
+                id="model-path"
+                label="Model path"
+                onChange={setModelPath}
+                value={modelPath}
+              />
+            </div>
+          </section>
+
+          <section className="rounded-md border border-stone-300 bg-white p-4 shadow-sm">
+            <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+              <SelectField
+                id="default-provider"
+                label="Default provider"
+                onChange={(value) => setDefaultProvider(value as DefaultProvider)}
+                value={defaultProvider}
+              >
+                <option value="unset">Unset</option>
+                <option value="openai">OpenAI</option>
+                <option value="gemini">Gemini</option>
+              </SelectField>
+              <SelectField
+                id="storage-mode"
+                label="Storage mode"
+                onChange={(value) => setStorageMode(value as StorageMode)}
+                value={storageMode}
+              >
+                <option value="link">Link</option>
+                <option value="copy">Copy</option>
+              </SelectField>
+              <NumberField
+                id="chunk-length"
+                label="Chunk length"
+                onChange={setChunkLengthSeconds}
+                value={chunkLengthSeconds}
+              />
+              <NumberField
+                id="chunk-overlap"
+                label="Overlap"
+                onChange={setChunkOverlapSeconds}
+                value={chunkOverlapSeconds}
+              />
             </div>
 
-            <div className="grid gap-2 sm:grid-cols-2">
-              {folderRows.map((row) => (
-                <div
-                  className="min-w-0 rounded-md border border-stone-200 bg-stone-50 px-3 py-2"
-                  key={row.label}
-                >
-                  <p className="text-xs font-semibold uppercase text-slate-500">
-                    {row.label}
-                  </p>
-                  <p className="mt-1 break-all text-sm text-slate-800">
-                    {libraryFolders ? row.getPath(libraryFolders) : "Pending"}
-                  </p>
-                </div>
-              ))}
+            <div className="mt-4 grid gap-2 sm:grid-cols-2">
+              <CheckboxField
+                checked={allowCloudSummarization}
+                id="cloud-summary"
+                label="Allow cloud summaries"
+                onChange={setAllowCloudSummarization}
+              />
+              <CheckboxField
+                checked={cleanupTempFiles}
+                id="temp-cleanup"
+                label="Clean temp files"
+                onChange={setCleanupTempFiles}
+              />
             </div>
-          </div>
-        </section>
+          </section>
+
+          <section className="rounded-md border border-stone-300 bg-white p-4 shadow-sm">
+            <div className="grid gap-3 md:grid-cols-2">
+              <PasswordField
+                id="openai-key"
+                label="OpenAI API key"
+                onChange={setOpenaiKey}
+                value={openaiKey}
+              />
+              <PasswordField
+                id="gemini-key"
+                label="Gemini API key"
+                onChange={setGeminiKey}
+                value={geminiKey}
+              />
+            </div>
+          </section>
+        </div>
 
         <aside className="rounded-md border border-stone-300 bg-white p-4 shadow-sm">
           <p className="text-sm font-semibold text-slate-950">Status</p>
           <p className="mt-2 text-sm text-slate-700" role="status">
             {status}
           </p>
+
+          <div className="mt-4 border-t border-stone-200 pt-4">
+            <p className="text-sm font-semibold text-slate-950">Validation</p>
+            {validationErrors.length > 0 ? (
+              <ul className="mt-2 space-y-2 text-sm text-amber-800">
+                {validationErrors.map((error) => (
+                  <li key={error}>{error}</li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-2 text-sm text-emerald-700">Ready</p>
+            )}
+          </div>
         </aside>
       </div>
     </section>
+  );
+}
+
+interface TextFieldProps {
+  id: string;
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+}
+
+function PathInput({ id, label, onChange, value }: TextFieldProps) {
+  return (
+    <label className="flex min-w-0 flex-col gap-1 text-sm font-semibold text-slate-950" htmlFor={id}>
+      {label}
+      <input
+        className="h-10 rounded-md border border-stone-300 px-3 text-sm font-normal text-slate-800 outline-none transition focus:border-emerald-600"
+        id={id}
+        onChange={(event) => onChange(event.target.value)}
+        value={value}
+      />
+    </label>
+  );
+}
+
+function PasswordField({ id, label, onChange, value }: TextFieldProps) {
+  return (
+    <label className="flex min-w-0 flex-col gap-1 text-sm font-semibold text-slate-950" htmlFor={id}>
+      {label}
+      <input
+        className="h-10 rounded-md border border-stone-300 px-3 text-sm font-normal text-slate-800 outline-none transition focus:border-emerald-600"
+        id={id}
+        onChange={(event) => onChange(event.target.value)}
+        type="password"
+        value={value}
+      />
+    </label>
+  );
+}
+
+interface SelectFieldProps {
+  id: string;
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  children: ReactNode;
+}
+
+function SelectField({ children, id, label, onChange, value }: SelectFieldProps) {
+  return (
+    <label className="flex min-w-0 flex-col gap-1 text-sm font-semibold text-slate-950" htmlFor={id}>
+      {label}
+      <select
+        className="h-10 rounded-md border border-stone-300 bg-white px-3 text-sm font-normal text-slate-800 outline-none transition focus:border-emerald-600"
+        id={id}
+        onChange={(event) => onChange(event.target.value)}
+        value={value}
+      >
+        {children}
+      </select>
+    </label>
+  );
+}
+
+interface NumberFieldProps {
+  id: string;
+  label: string;
+  value: number;
+  onChange: (value: number) => void;
+}
+
+function NumberField({ id, label, onChange, value }: NumberFieldProps) {
+  return (
+    <label className="flex min-w-0 flex-col gap-1 text-sm font-semibold text-slate-950" htmlFor={id}>
+      {label}
+      <input
+        className="h-10 rounded-md border border-stone-300 px-3 text-sm font-normal text-slate-800 outline-none transition focus:border-emerald-600"
+        id={id}
+        min={1}
+        onChange={(event) => onChange(Number(event.target.value))}
+        type="number"
+        value={value}
+      />
+    </label>
+  );
+}
+
+interface CheckboxFieldProps {
+  checked: boolean;
+  id: string;
+  label: string;
+  onChange: (value: boolean) => void;
+}
+
+function CheckboxField({ checked, id, label, onChange }: CheckboxFieldProps) {
+  return (
+    <label className="flex min-h-10 items-center gap-2 rounded-md border border-stone-300 px-3 text-sm font-semibold text-slate-950" htmlFor={id}>
+      <input
+        checked={checked}
+        className="size-4"
+        id={id}
+        onChange={(event) => onChange(event.target.checked)}
+        type="checkbox"
+      />
+      {label}
+    </label>
   );
 }

@@ -16,6 +16,54 @@ export interface LibrarySettingsSummary {
   libraryFolder: string;
 }
 
+export type DefaultProvider = "unset" | "openai" | "gemini";
+export type StorageMode = "link" | "copy";
+
+export interface SettingsValidation {
+  ffmpegPathValid: boolean;
+  whisperCppPathValid: boolean;
+  modelPathValid: boolean;
+  canProcess: boolean;
+  errors: string[];
+}
+
+export interface ApiKeyStatusSummary {
+  openaiConfigured: boolean;
+  geminiConfigured: boolean;
+}
+
+export interface AppSettingsSummary {
+  libraryFolder: string | null;
+  ffmpegPath: string | null;
+  whisperCppPath: string | null;
+  modelPath: string | null;
+  defaultProvider: DefaultProvider;
+  allowCloudSummarization: boolean;
+  storageMode: StorageMode;
+  cleanupTempFiles: boolean;
+  chunkLengthSeconds: number;
+  chunkOverlapSeconds: number;
+  apiKeys: ApiKeyStatusSummary;
+  validation: SettingsValidation;
+}
+
+export interface AppSettingsInput {
+  libraryFolder?: string;
+  ffmpegPath?: string;
+  whisperCppPath?: string;
+  modelPath?: string;
+  defaultProvider: DefaultProvider;
+  allowCloudSummarization: boolean;
+  storageMode: StorageMode;
+  cleanupTempFiles: boolean;
+  chunkLengthSeconds: number;
+  chunkOverlapSeconds: number;
+  apiKeys?: {
+    openai?: string;
+    gemini?: string;
+  };
+}
+
 export async function chooseLibraryFolder() {
   if (!isTauriAvailable()) {
     return null;
@@ -46,6 +94,59 @@ export function loadLibrarySettings() {
   return invoke<LibrarySettingsSummary | null>("load_library_settings");
 }
 
+export function loadAppSettings() {
+  if (!isTauriAvailable()) {
+    return Promise.resolve(defaultAppSettings());
+  }
+
+  return invoke<AppSettingsSummary>("load_app_settings");
+}
+
+export function saveAppSettings(settings: AppSettingsInput) {
+  if (!isTauriAvailable()) {
+    return Promise.resolve({
+      ...defaultAppSettings(),
+      ...settings,
+      libraryFolder: settings.libraryFolder ?? null,
+      ffmpegPath: settings.ffmpegPath || null,
+      whisperCppPath: settings.whisperCppPath || null,
+      modelPath: settings.modelPath || null,
+      apiKeys: {
+        openaiConfigured: Boolean(settings.apiKeys?.openai?.trim()),
+        geminiConfigured: Boolean(settings.apiKeys?.gemini?.trim()),
+      },
+    });
+  }
+
+  return invoke<AppSettingsSummary>("save_app_settings", { input: settings });
+}
+
 function isTauriAvailable() {
   return "__TAURI_INTERNALS__" in window;
+}
+
+function defaultAppSettings(): AppSettingsSummary {
+  return {
+    libraryFolder: null,
+    ffmpegPath: null,
+    whisperCppPath: null,
+    modelPath: null,
+    defaultProvider: "unset",
+    allowCloudSummarization: false,
+    storageMode: "link",
+    cleanupTempFiles: true,
+    chunkLengthSeconds: 600,
+    chunkOverlapSeconds: 10,
+    apiKeys: {
+      openaiConfigured: false,
+      geminiConfigured: false,
+    },
+    validation: {
+      ffmpegPathValid: false,
+      whisperCppPathValid: false,
+      modelPathValid: false,
+      canProcess: false,
+      errors: [],
+    },
+  };
 }

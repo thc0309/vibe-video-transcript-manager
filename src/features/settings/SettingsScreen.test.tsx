@@ -1,14 +1,38 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import {
-  SettingsScreen,
-  type LibraryFolderApi,
-} from "./SettingsScreen";
+import { SettingsScreen, type SettingsApi } from "./SettingsScreen";
+import type { AppSettingsSummary } from "../../lib/tauri";
 
 const libraryPath = "C:\\VideoKnowledgeLibrary";
 
-function createApi(): LibraryFolderApi {
+function defaultSettings(): AppSettingsSummary {
+  return {
+    libraryFolder: null,
+    ffmpegPath: null,
+    whisperCppPath: null,
+    modelPath: null,
+    defaultProvider: "unset",
+    allowCloudSummarization: false,
+    storageMode: "link",
+    cleanupTempFiles: true,
+    chunkLengthSeconds: 600,
+    chunkOverlapSeconds: 10,
+    apiKeys: {
+      openaiConfigured: false,
+      geminiConfigured: false,
+    },
+    validation: {
+      ffmpegPathValid: false,
+      whisperCppPathValid: false,
+      modelPathValid: false,
+      canProcess: false,
+      errors: [],
+    },
+  };
+}
+
+function createApi(): SettingsApi {
   return {
     chooseLibraryFolder: vi.fn().mockResolvedValue(libraryPath),
     initializeLibraryFolder: vi.fn().mockResolvedValue({
@@ -22,6 +46,18 @@ function createApi(): LibraryFolderApi {
       logs: `${libraryPath}\\logs`,
     }),
     loadLibrarySettings: vi.fn().mockResolvedValue(null),
+    loadAppSettings: vi.fn().mockResolvedValue(defaultSettings()),
+    saveAppSettings: vi.fn().mockImplementation((settings) =>
+      Promise.resolve({
+        ...defaultSettings(),
+        ...settings,
+        libraryFolder: settings.libraryFolder || null,
+        apiKeys: {
+          openaiConfigured: Boolean(settings.apiKeys?.openai),
+          geminiConfigured: Boolean(settings.apiKeys?.gemini),
+        },
+      }),
+    ),
   };
 }
 
@@ -30,7 +66,7 @@ describe("SettingsScreen", () => {
     const api = createApi();
     render(<SettingsScreen api={api} />);
 
-    await waitFor(() => expect(api.loadLibrarySettings).toHaveBeenCalled());
+    await waitFor(() => expect(api.loadAppSettings).toHaveBeenCalled());
     fireEvent.click(screen.getByRole("button", { name: "Choose folder" }));
 
     expect(await screen.findByText("Library initialized")).toBeInTheDocument();
@@ -40,15 +76,62 @@ describe("SettingsScreen", () => {
     expect(api.initializeLibraryFolder).toHaveBeenCalledWith(libraryPath);
   });
 
-  it("loads a saved library folder", async () => {
+  it("loads saved settings", async () => {
     const api = createApi();
-    vi.mocked(api.loadLibrarySettings).mockResolvedValue({
+    vi.mocked(api.loadAppSettings).mockResolvedValue({
+      ...defaultSettings(),
       libraryFolder: libraryPath,
+      ffmpegPath: "C:\\tools\\ffmpeg.exe",
+      defaultProvider: "openai",
+      allowCloudSummarization: true,
     });
 
     render(<SettingsScreen api={api} />);
 
-    expect(await screen.findByText("Library folder saved")).toBeInTheDocument();
+    expect(await screen.findByText("Settings loaded")).toBeInTheDocument();
     expect(screen.getByText(libraryPath)).toBeInTheDocument();
+    expect(screen.getByLabelText("FFmpeg path")).toHaveValue("C:\\tools\\ffmpeg.exe");
+    expect(screen.getByLabelText("Allow cloud summaries")).toBeChecked();
+  });
+
+  it("saves tool, privacy, and secret fields without keeping key text visible", async () => {
+    const api = createApi();
+    render(<SettingsScreen api={api} />);
+
+    await waitFor(() => expect(api.loadAppSettings).toHaveBeenCalled());
+
+    fireEvent.change(screen.getByLabelText("FFmpeg path"), {
+      target: { value: "C:\\tools\\ffmpeg.exe" },
+    });
+    fireEvent.change(screen.getByLabelText("whisper.cpp path"), {
+      target: { value: "C:\\tools\\whisper-cli.exe" },
+    });
+    fireEvent.change(screen.getByLabelText("Model path"), {
+      target: { value: "C:\\models\\ggml-large-v3.bin" },
+    });
+    fireEvent.change(screen.getByLabelText("Default provider"), {
+      target: { value: "openai" },
+    });
+    fireEvent.click(screen.getByLabelText("Allow cloud summaries"));
+    fireEvent.change(screen.getByLabelText("OpenAI API key"), {
+      target: { value: "sk-test-secret" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+
+    expect(await screen.findByText("Settings saved")).toBeInTheDocument();
+    expect(api.saveAppSettings).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ffmpegPath: "C:\\tools\\ffmpeg.exe",
+        whisperCppPath: "C:\\tools\\whisper-cli.exe",
+        modelPath: "C:\\models\\ggml-large-v3.bin",
+        defaultProvider: "openai",
+        allowCloudSummarization: true,
+        apiKeys: expect.objectContaining({
+          openai: "sk-test-secret",
+        }),
+      }),
+    );
+    expect(screen.getByLabelText("OpenAI API key")).toHaveValue("");
+    expect(screen.queryByDisplayValue("sk-test-secret")).not.toBeInTheDocument();
   });
 });
