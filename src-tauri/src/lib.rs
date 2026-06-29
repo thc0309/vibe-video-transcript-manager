@@ -1,3 +1,5 @@
+pub mod db;
+
 pub const APP_DISPLAY_NAME: &str = "Personal Video Knowledge Library";
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

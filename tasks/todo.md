@@ -11,7 +11,7 @@ Status: Draft plan awaiting human approval
 
 ## Phase 2: Local Storage And Settings
 
-- [ ] T04: Create SQLite Schema And Migration Runner
+- [x] T04: Create SQLite Schema And Migration Runner
 - [ ] T05: Implement Library Folder Settings
 - [ ] T06: Add Tool Path And Privacy Settings
 - [ ] Checkpoint: Storage and settings reviewed
