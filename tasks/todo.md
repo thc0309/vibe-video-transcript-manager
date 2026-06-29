@@ -20,7 +20,7 @@ Status: Draft plan awaiting human approval
 
 - [x] T07: Import A Single Video As Linked File
 - [x] T08: Add Copy-To-Library Import Mode
-- [ ] T09: Import Folder And Batch Metadata
+- [x] T09: Import Folder And Batch Metadata
 - [ ] T10: Add Library Views And Filters
 - [ ] Checkpoint: Import and library reviewed
 

@@ -76,6 +76,26 @@ export interface VideoSummary {
 
 export type ImportStorageMode = VideoSummary["storageMode"];
 
+export interface DiscoveredVideoFile {
+  path: string;
+  title: string;
+}
+
+export interface SkippedImportFile {
+  path: string;
+  reason: string;
+}
+
+export interface FolderDiscovery {
+  supported: DiscoveredVideoFile[];
+  skipped: SkippedImportFile[];
+}
+
+export interface FolderImportSummary {
+  imported: VideoSummary[];
+  skipped: SkippedImportFile[];
+}
+
 export async function chooseLibraryFolder() {
   if (!isTauriAvailable()) {
     return null;
@@ -104,6 +124,20 @@ export async function chooseVideoFile() {
         extensions: ["mp4", "mov", "mkv", "webm", "m4v", "avi"],
       },
     ],
+  });
+
+  return typeof selected === "string" ? selected : null;
+}
+
+export async function chooseVideoFolder() {
+  if (!isTauriAvailable()) {
+    return null;
+  }
+
+  const selected = await open({
+    directory: true,
+    multiple: false,
+    title: "Select video folder",
   });
 
   return typeof selected === "string" ? selected : null;
@@ -166,6 +200,25 @@ export function importVideo(path: string, storageMode: ImportStorageMode) {
   }
 
   return invoke<VideoSummary>("import_video", { path, storageMode });
+}
+
+export function discoverVideoFolder(path: string) {
+  if (!isTauriAvailable()) {
+    return Promise.resolve({ supported: [], skipped: [] } satisfies FolderDiscovery);
+  }
+
+  return invoke<FolderDiscovery>("discover_video_folder", { path });
+}
+
+export function importVideoFolder(path: string, storageMode: ImportStorageMode) {
+  if (!isTauriAvailable()) {
+    return Promise.resolve({ imported: [], skipped: [] } satisfies FolderImportSummary);
+  }
+
+  return invoke<FolderImportSummary>("import_video_folder", {
+    path,
+    storageMode,
+  });
 }
 
 export function listLibraryVideos() {

@@ -1,15 +1,26 @@
 import { useState } from "react";
 
 import {
+  chooseVideoFolder,
   chooseVideoFile,
+  discoverVideoFolder,
   importVideo,
+  importVideoFolder,
+  type FolderDiscovery,
+  type FolderImportSummary,
   type ImportStorageMode,
   type VideoSummary,
 } from "../../lib/tauri";
 
 export interface ImportApi {
   chooseVideoFile: () => Promise<string | null>;
+  chooseVideoFolder: () => Promise<string | null>;
+  discoverVideoFolder: (path: string) => Promise<FolderDiscovery>;
   importVideo: (path: string, storageMode: ImportStorageMode) => Promise<VideoSummary>;
+  importVideoFolder: (
+    path: string,
+    storageMode: ImportStorageMode,
+  ) => Promise<FolderImportSummary>;
 }
 
 interface ImportScreenProps {
@@ -18,13 +29,18 @@ interface ImportScreenProps {
 
 const defaultApi: ImportApi = {
   chooseVideoFile,
+  chooseVideoFolder,
+  discoverVideoFolder,
   importVideo,
+  importVideoFolder,
 };
 
 export function ImportScreen({ api = defaultApi }: ImportScreenProps) {
   const [selectedPath, setSelectedPath] = useState("");
   const [storageMode, setStorageMode] = useState<ImportStorageMode>("linked");
   const [importedVideo, setImportedVideo] = useState<VideoSummary | null>(null);
+  const [folderDiscovery, setFolderDiscovery] = useState<FolderDiscovery | null>(null);
+  const [folderSummary, setFolderSummary] = useState<FolderImportSummary | null>(null);
   const [status, setStatus] = useState("No video selected");
   const [isBusy, setIsBusy] = useState(false);
 
@@ -48,6 +64,36 @@ export function ImportScreen({ api = defaultApi }: ImportScreenProps) {
       setStatus("Video imported");
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "Import failed");
+    } finally {
+      setIsBusy(false);
+    }
+  }
+
+  async function handleChooseFolder() {
+    setIsBusy(true);
+    setStatus("Opening folder picker");
+
+    try {
+      const path = await api.chooseVideoFolder();
+
+      if (!path) {
+        setStatus("No folder selected");
+        return;
+      }
+
+      setSelectedPath(path);
+      setStatus("Scanning folder");
+
+      const discovery = await api.discoverVideoFolder(path);
+      setFolderDiscovery(discovery);
+      setStatus("Importing folder");
+
+      const summary = await api.importVideoFolder(path, storageMode);
+      setFolderSummary(summary);
+      setImportedVideo(summary.imported[0] ?? null);
+      setStatus("Folder imported");
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "Folder import failed");
     } finally {
       setIsBusy(false);
     }
@@ -90,6 +136,14 @@ export function ImportScreen({ api = defaultApi }: ImportScreenProps) {
           >
             {isBusy ? "Working" : "Choose video"}
           </button>
+          <button
+            className="h-10 shrink-0 rounded-md border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-900 shadow-sm transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:text-slate-500"
+            disabled={isBusy}
+            onClick={handleChooseFolder}
+            type="button"
+          >
+            Choose folder
+          </button>
         </div>
       </div>
 
@@ -111,6 +165,35 @@ export function ImportScreen({ api = defaultApi }: ImportScreenProps) {
                 label="Status"
                 value={formatStatus(importedVideo.status)}
               />
+            </div>
+          )}
+
+          {folderSummary && (
+            <div className="mt-4 rounded-md border border-stone-200 bg-stone-50 p-3">
+              <p className="text-sm font-semibold text-slate-950">
+                {folderSummary.imported.length} imported, {folderSummary.skipped.length} skipped
+              </p>
+              {folderDiscovery && (
+                <p className="mt-1 text-xs text-slate-600">
+                  {folderDiscovery.supported.length} supported files found
+                </p>
+              )}
+              <div className="mt-3 grid gap-2 lg:grid-cols-2">
+                {folderSummary.imported.map((video) => (
+                  <ImportMetric
+                    key={video.id}
+                    label={formatMode(video.storageMode)}
+                    value={video.title}
+                  />
+                ))}
+                {folderSummary.skipped.map((file) => (
+                  <ImportMetric
+                    key={file.path}
+                    label="Skipped"
+                    value={`${file.reason}: ${file.path}`}
+                  />
+                ))}
+              </div>
             </div>
           )}
         </section>

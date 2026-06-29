@@ -27,12 +27,41 @@ pub struct VideoRecord {
     pub imported_at: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscoveredVideoFile {
+    pub path: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkippedImportFile {
+    pub path: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderDiscovery {
+    pub supported: Vec<DiscoveredVideoFile>,
+    pub skipped: Vec<SkippedImportFile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderImportSummary {
+    pub imported: Vec<VideoRecord>,
+    pub skipped: Vec<SkippedImportFile>,
+}
+
 #[derive(Debug)]
 pub enum VideoImportError {
     Database(DbError),
     Sqlite(rusqlite::Error),
     SourceMissing(PathBuf),
     SourceIsDirectory(PathBuf),
+    SourceIsNotDirectory(PathBuf),
     UnsupportedExtension(PathBuf),
     CopyDestinationExists(PathBuf),
     Io(std::io::Error),
@@ -50,6 +79,13 @@ impl fmt::Display for VideoImportError {
                 write!(
                     formatter,
                     "video source path is a directory: {}",
+                    path.display()
+                )
+            }
+            Self::SourceIsNotDirectory(path) => {
+                write!(
+                    formatter,
+                    "folder path is not a directory: {}",
                     path.display()
                 )
             }
@@ -149,6 +185,75 @@ pub fn list_videos(database_path: impl AsRef<Path>) -> VideoImportResult<Vec<Vid
     rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
 }
 
+pub fn discover_video_folder(folder_path: impl AsRef<Path>) -> VideoImportResult<FolderDiscovery> {
+    let folder_path = folder_path.as_ref();
+
+    if !folder_path.exists() {
+        return Err(VideoImportError::SourceMissing(folder_path.to_path_buf()));
+    }
+
+    if !folder_path.is_dir() {
+        return Err(VideoImportError::SourceIsNotDirectory(
+            folder_path.to_path_buf(),
+        ));
+    }
+
+    let mut supported = Vec::new();
+    let mut skipped = Vec::new();
+
+    for entry in fs::read_dir(folder_path)? {
+        let entry = entry?;
+        let path = entry.path();
+
+        if path.is_dir() {
+            skipped.push(skipped_file(&path, "Folder"));
+            continue;
+        }
+
+        if is_supported_video_file(&path) {
+            supported.push(DiscoveredVideoFile {
+                path: path.display().to_string(),
+                title: title_from_path(&path),
+            });
+        } else {
+            skipped.push(skipped_file(&path, "Unsupported file type"));
+        }
+    }
+
+    supported.sort_by(|left, right| left.path.cmp(&right.path));
+    skipped.sort_by(|left, right| left.path.cmp(&right.path));
+
+    Ok(FolderDiscovery { supported, skipped })
+}
+
+pub fn import_video_folder(
+    database_path: impl AsRef<Path>,
+    library_root: impl AsRef<Path>,
+    folder_path: impl AsRef<Path>,
+    storage_mode: &str,
+) -> VideoImportResult<FolderImportSummary> {
+    let discovery = discover_video_folder(folder_path)?;
+    let database_path = database_path.as_ref();
+    let library_root = library_root.as_ref();
+    let mut imported = Vec::new();
+    let mut skipped = discovery.skipped;
+
+    for video in discovery.supported {
+        let source_path = PathBuf::from(&video.path);
+        let result = match storage_mode {
+            COPIED_STORAGE_MODE => import_copied_video(database_path, library_root, &source_path),
+            _ => import_linked_video(database_path, &source_path),
+        };
+
+        match result {
+            Ok(record) => imported.push(record),
+            Err(error) => skipped.push(skipped_file(&source_path, &error.to_string())),
+        }
+    }
+
+    Ok(FolderImportSummary { imported, skipped })
+}
+
 fn insert_video(
     connection: &Connection,
     id: &str,
@@ -212,19 +317,26 @@ fn validate_video_source(path: &Path) -> VideoImportResult<()> {
         return Err(VideoImportError::SourceIsDirectory(path.to_path_buf()));
     }
 
-    let extension = path
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .map(str::to_ascii_lowercase);
-
-    if extension
-        .as_deref()
-        .is_none_or(|extension| !SUPPORTED_VIDEO_EXTENSIONS.contains(&extension))
-    {
+    if !is_supported_video_file(path) {
         return Err(VideoImportError::UnsupportedExtension(path.to_path_buf()));
     }
 
     Ok(())
+}
+
+fn is_supported_video_file(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+        .is_some_and(|extension| SUPPORTED_VIDEO_EXTENSIONS.contains(&extension))
+}
+
+fn skipped_file(path: &Path, reason: &str) -> SkippedImportFile {
+    SkippedImportFile {
+        path: path.display().to_string(),
+        reason: reason.to_string(),
+    }
 }
 
 fn title_from_path(path: &Path) -> String {
@@ -395,5 +507,65 @@ mod tests {
 
         fs::remove_file(source_path).expect("remove temporary source");
         fs::remove_file(destination_path).expect("remove temporary destination");
+    }
+
+    #[test]
+    fn discover_video_folder_lists_supported_and_skipped_files() {
+        let folder_path = unique_temp_dir("mixed-folder");
+        fs::create_dir_all(&folder_path).expect("create mixed folder");
+        let video_path = folder_path.join("lesson.mp4");
+        let upper_video_path = folder_path.join("clip.MOV");
+        let notes_path = folder_path.join("notes.txt");
+        fs::write(&video_path, b"video").expect("write video");
+        fs::write(&upper_video_path, b"video").expect("write uppercase video");
+        fs::write(&notes_path, b"notes").expect("write notes");
+
+        let discovery = discover_video_folder(&folder_path).expect("discover video folder");
+
+        assert_eq!(discovery.supported.len(), 2);
+        assert!(discovery
+            .supported
+            .iter()
+            .any(|video| video.path == video_path.display().to_string()));
+        assert_eq!(discovery.skipped.len(), 1);
+        assert_eq!(discovery.skipped[0].path, notes_path.display().to_string());
+        assert_eq!(discovery.skipped[0].reason, "Unsupported file type");
+
+        fs::remove_dir_all(folder_path).expect("remove mixed folder");
+    }
+
+    #[test]
+    fn import_video_folder_creates_pending_records_and_skips_unsupported_files() {
+        let library_root = unique_temp_dir("batch-library");
+        let folder_path = unique_temp_dir("batch-source");
+        fs::create_dir_all(&folder_path).expect("create source folder");
+        let first_video = folder_path.join("first.mp4");
+        let second_video = folder_path.join("second.mkv");
+        let skipped_file_path = folder_path.join("readme.md");
+        fs::write(&first_video, b"first").expect("write first video");
+        fs::write(&second_video, b"second").expect("write second video");
+        fs::write(&skipped_file_path, b"skip").expect("write skipped file");
+
+        let summary = import_video_folder(
+            library_root.join("database.sqlite"),
+            &library_root,
+            &folder_path,
+            LINKED_STORAGE_MODE,
+        )
+        .expect("import folder");
+
+        assert_eq!(summary.imported.len(), 2);
+        assert!(summary
+            .imported
+            .iter()
+            .all(|video| video.status == PENDING_STATUS));
+        assert_eq!(summary.skipped.len(), 1);
+        assert_eq!(
+            summary.skipped[0].path,
+            skipped_file_path.display().to_string()
+        );
+
+        fs::remove_dir_all(library_root).expect("remove library folder");
+        fs::remove_dir_all(folder_path).expect("remove source folder");
     }
 }

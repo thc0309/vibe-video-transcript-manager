@@ -6,8 +6,10 @@ pub mod storage;
 use std::path::PathBuf;
 
 use db::videos::{
+    discover_video_folder as discover_database_video_folder,
     import_copied_video as insert_copied_video, import_linked_video as insert_linked_video,
-    list_videos as list_database_videos, VideoRecord,
+    import_video_folder as import_database_video_folder, list_videos as list_database_videos,
+    FolderDiscovery, FolderImportSummary, VideoRecord,
 };
 use secrets::{ApiKeyStatus, ApiKeyUpdate, SecretProvider, SecretStore, StubSecretStore};
 use serde::{Deserialize, Serialize};
@@ -179,6 +181,32 @@ fn import_video(
 }
 
 #[tauri::command]
+fn discover_video_folder(path: String) -> Result<FolderDiscovery, String> {
+    discover_database_video_folder(PathBuf::from(path)).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn import_video_folder(
+    app: tauri::AppHandle,
+    path: String,
+    storage_mode: ImportStorageMode,
+) -> Result<FolderImportSummary, String> {
+    let library_root = library_root_path(&app)?;
+    let storage_mode = match storage_mode {
+        ImportStorageMode::Linked => db::videos::LINKED_STORAGE_MODE,
+        ImportStorageMode::Copied => db::videos::COPIED_STORAGE_MODE,
+    };
+
+    import_database_video_folder(
+        library_root.join("database.sqlite"),
+        &library_root,
+        PathBuf::from(path),
+        storage_mode,
+    )
+    .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 fn list_library_videos(app: tauri::AppHandle) -> Result<Vec<VideoRecord>, String> {
     list_database_videos(library_database_path(&app)?).map_err(|error| error.to_string())
 }
@@ -302,6 +330,8 @@ pub fn run() {
             save_app_settings,
             import_linked_video,
             import_video,
+            discover_video_folder,
+            import_video_folder,
             list_library_videos
         ])
         .run(tauri::generate_context!())
