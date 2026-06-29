@@ -3,6 +3,8 @@ import { useState } from "react";
 import { Sidebar } from "../components/layout/Sidebar";
 import { TopBar } from "../components/layout/TopBar";
 import { Dashboard } from "../features/dashboard/Dashboard";
+import { ImportScreen } from "../features/import/ImportScreen";
+import { LibraryScreen } from "../features/library/LibraryScreen";
 import { PlaceholderScreen } from "../features/placeholders/PlaceholderScreen";
 import { SettingsScreen } from "../features/settings/SettingsScreen";
 import { type AppRouteId, getRouteById } from "./routes";
@@ -24,10 +26,12 @@ export function AppShell() {
             {activeRouteId === "dashboard" && (
               <Dashboard onRouteChange={setActiveRouteId} />
             )}
+            {activeRouteId === "import" && <ImportScreen />}
+            {activeRouteId === "library" && <LibraryScreen />}
             {activeRouteId === "settings" && <SettingsScreen />}
-            {activeRouteId !== "dashboard" && activeRouteId !== "settings" && (
-              <PlaceholderScreen route={activeRoute} />
-            )}
+            {!["dashboard", "import", "library", "settings"].includes(
+              activeRouteId,
+            ) && <PlaceholderScreen route={activeRoute} />}
           </main>
         </div>
       </div>

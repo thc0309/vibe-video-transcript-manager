@@ -5,6 +5,9 @@ pub mod storage;
 
 use std::path::PathBuf;
 
+use db::videos::{
+    import_linked_video as insert_linked_video, list_videos as list_database_videos, VideoRecord,
+};
 use secrets::{ApiKeyStatus, ApiKeyUpdate, SecretProvider, SecretStore, StubSecretStore};
 use serde::{Deserialize, Serialize};
 use settings::app::{
@@ -138,11 +141,32 @@ fn save_app_settings(
     Ok(AppSettingsSummary::from_settings(existing, key_status))
 }
 
+#[tauri::command]
+fn import_linked_video(app: tauri::AppHandle, path: String) -> Result<VideoRecord, String> {
+    insert_linked_video(library_database_path(&app)?, PathBuf::from(path))
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn list_library_videos(app: tauri::AppHandle) -> Result<Vec<VideoRecord>, String> {
+    list_database_videos(library_database_path(&app)?).map_err(|error| error.to_string())
+}
+
 fn settings_file_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     app.path()
         .app_config_dir()
         .map(|config_dir| config_dir.join("settings.json"))
         .map_err(|error| error.to_string())
+}
+
+fn library_database_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    let settings =
+        load_settings_file(settings_file_path(app)?).map_err(|error| error.to_string())?;
+    let library_folder = settings
+        .library_folder
+        .ok_or_else(|| "Choose a library folder before importing videos".to_string())?;
+
+    Ok(library_folder.join("database.sqlite"))
 }
 
 impl From<LibraryFolders> for LibraryFolderSummary {
@@ -242,7 +266,9 @@ pub fn run() {
             initialize_library_folder,
             load_library_settings,
             load_app_settings,
-            save_app_settings
+            save_app_settings,
+            import_linked_video,
+            list_library_videos
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

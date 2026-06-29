@@ -18,7 +18,7 @@ Status: Draft plan awaiting human approval
 
 ## Phase 3: Import And Library Browsing
 
-- [ ] T07: Import A Single Video As Linked File
+- [x] T07: Import A Single Video As Linked File
 - [ ] T08: Add Copy-To-Library Import Mode
 - [ ] T09: Import Folder And Batch Metadata
 - [ ] T10: Add Library Views And Filters

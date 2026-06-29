@@ -64,6 +64,16 @@ export interface AppSettingsInput {
   };
 }
 
+export interface VideoSummary {
+  id: string;
+  title: string;
+  sourcePath: string;
+  libraryPath: string | null;
+  storageMode: "linked" | "copied";
+  status: string;
+  importedAt: string;
+}
+
 export async function chooseLibraryFolder() {
   if (!isTauriAvailable()) {
     return null;
@@ -73,6 +83,25 @@ export async function chooseLibraryFolder() {
     directory: true,
     multiple: false,
     title: "Select library folder",
+  });
+
+  return typeof selected === "string" ? selected : null;
+}
+
+export async function chooseVideoFile() {
+  if (!isTauriAvailable()) {
+    return null;
+  }
+
+  const selected = await open({
+    multiple: false,
+    title: "Select video",
+    filters: [
+      {
+        name: "Video",
+        extensions: ["mp4", "mov", "mkv", "webm", "m4v", "avi"],
+      },
+    ],
   });
 
   return typeof selected === "string" ? selected : null;
@@ -119,6 +148,22 @@ export function saveAppSettings(settings: AppSettingsInput) {
   }
 
   return invoke<AppSettingsSummary>("save_app_settings", { input: settings });
+}
+
+export function importLinkedVideo(path: string) {
+  if (!isTauriAvailable()) {
+    return Promise.reject(new Error("Desktop runtime unavailable"));
+  }
+
+  return invoke<VideoSummary>("import_linked_video", { path });
+}
+
+export function listLibraryVideos() {
+  if (!isTauriAvailable()) {
+    return Promise.resolve([] satisfies VideoSummary[]);
+  }
+
+  return invoke<VideoSummary[]>("list_library_videos");
 }
 
 function isTauriAvailable() {
