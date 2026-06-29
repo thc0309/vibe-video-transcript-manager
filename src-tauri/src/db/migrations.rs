@@ -34,7 +34,11 @@ impl fmt::Display for DbError {
             Self::Io(error) => write!(formatter, "database file operation failed: {error}"),
             Self::Sqlite(error) => write!(formatter, "sqlite operation failed: {error}"),
             Self::InvalidDatabasePath(path) => {
-                write!(formatter, "database path is a directory: {}", path.display())
+                write!(
+                    formatter,
+                    "database path is a directory: {}",
+                    path.display()
+                )
             }
         }
     }

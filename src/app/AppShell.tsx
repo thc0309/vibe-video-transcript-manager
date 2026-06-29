@@ -4,6 +4,7 @@ import { Sidebar } from "../components/layout/Sidebar";
 import { TopBar } from "../components/layout/TopBar";
 import { Dashboard } from "../features/dashboard/Dashboard";
 import { PlaceholderScreen } from "../features/placeholders/PlaceholderScreen";
+import { SettingsScreen } from "../features/settings/SettingsScreen";
 import { type AppRouteId, getRouteById } from "./routes";
 
 export function AppShell() {
@@ -20,9 +21,11 @@ export function AppShell() {
         <div className="flex min-w-0 flex-col">
           <TopBar activeRoute={activeRoute} />
           <main className="min-w-0 flex-1 px-4 py-4 sm:px-5 lg:px-6">
-            {activeRouteId === "dashboard" ? (
+            {activeRouteId === "dashboard" && (
               <Dashboard onRouteChange={setActiveRouteId} />
-            ) : (
+            )}
+            {activeRouteId === "settings" && <SettingsScreen />}
+            {activeRouteId !== "dashboard" && activeRouteId !== "settings" && (
               <PlaceholderScreen route={activeRoute} />
             )}
           </main>
