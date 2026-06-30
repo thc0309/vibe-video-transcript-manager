@@ -3,7 +3,7 @@ pub mod secrets;
 pub mod settings;
 pub mod storage;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use db::jobs::{
     list_processing_jobs as list_database_processing_jobs,
@@ -19,8 +19,8 @@ use secrets::{ApiKeyStatus, ApiKeyUpdate, SecretProvider, SecretStore, StubSecre
 use serde::{Deserialize, Serialize};
 use settings::app::{
     load_app_settings as load_settings_file, save_app_settings as save_settings_file,
-    validate_processing_settings, AppSettings, DefaultProvider, SettingsValidation, StorageMode,
-    ToolSetupMode,
+    validate_processing_settings_with_resources, AppSettings, DefaultProvider, SettingsValidation,
+    StorageMode, ToolSetupMode,
 };
 use storage::library::{initialize_library_folder as prepare_library_folder, LibraryFolders};
 use tauri::Manager;
@@ -51,6 +51,7 @@ pub struct LibrarySettingsSummary {
 pub struct AppSettingsSummary {
     pub library_folder: Option<String>,
     pub ffmpeg_path: Option<String>,
+    pub ffmpeg_setup_mode: ToolSetupMode,
     pub whisper_cpp_path: Option<String>,
     pub model_path: Option<String>,
     pub whisper_cpp_setup_mode: ToolSetupMode,
@@ -77,6 +78,7 @@ pub struct ApiKeyStatusSummary {
 pub struct AppSettingsInput {
     pub library_folder: Option<String>,
     pub ffmpeg_path: Option<String>,
+    pub ffmpeg_setup_mode: ToolSetupMode,
     pub whisper_cpp_path: Option<String>,
     pub model_path: Option<String>,
     pub whisper_cpp_setup_mode: ToolSetupMode,
@@ -137,8 +139,16 @@ fn load_library_settings(app: tauri::AppHandle) -> Result<Option<LibrarySettings
 
 #[tauri::command]
 fn load_app_settings(app: tauri::AppHandle) -> Result<AppSettingsSummary, String> {
+    let resource_dir = bundled_resource_dir(&app).ok();
+
     load_settings_file(settings_file_path(&app)?)
-        .map(|settings| AppSettingsSummary::from_settings(settings, ApiKeyStatus::default()))
+        .map(|settings| {
+            AppSettingsSummary::from_settings(
+                settings,
+                ApiKeyStatus::default(),
+                resource_dir.as_deref(),
+            )
+        })
         .map_err(|error| error.to_string())
 }
 
@@ -153,6 +163,7 @@ fn save_app_settings(
     existing.library_folder =
         normalize_optional_path(input.library_folder).or(existing.library_folder);
     existing.ffmpeg_path = normalize_optional_path(input.ffmpeg_path);
+    existing.ffmpeg_setup_mode = input.ffmpeg_setup_mode;
     existing.whisper_cpp_path = normalize_optional_path(input.whisper_cpp_path);
     existing.model_path = normalize_optional_path(input.model_path);
     existing.whisper_cpp_setup_mode = input.whisper_cpp_setup_mode;
@@ -167,7 +178,13 @@ fn save_app_settings(
     let key_status = save_api_key_inputs(input.api_keys);
     save_settings_file(&settings_path, &existing).map_err(|error| error.to_string())?;
 
-    Ok(AppSettingsSummary::from_settings(existing, key_status))
+    let resource_dir = bundled_resource_dir(&app).ok();
+
+    Ok(AppSettingsSummary::from_settings(
+        existing,
+        key_status,
+        resource_dir.as_deref(),
+    ))
 }
 
 #[tauri::command]
@@ -296,10 +313,15 @@ fn display_path(path: PathBuf) -> String {
 }
 
 impl AppSettingsSummary {
-    fn from_settings(settings: AppSettings, api_key_status: ApiKeyStatus) -> Self {
+    fn from_settings(
+        settings: AppSettings,
+        api_key_status: ApiKeyStatus,
+        resource_dir: Option<&Path>,
+    ) -> Self {
         Self {
             library_folder: settings.library_folder.clone().map(display_path),
             ffmpeg_path: settings.ffmpeg_path.clone().map(display_path),
+            ffmpeg_setup_mode: settings.ffmpeg_setup_mode,
             whisper_cpp_path: settings.whisper_cpp_path.clone().map(display_path),
             model_path: settings.model_path.clone().map(display_path),
             whisper_cpp_setup_mode: settings.whisper_cpp_setup_mode,
@@ -311,9 +333,13 @@ impl AppSettingsSummary {
             chunk_length_seconds: settings.chunk_length_seconds,
             chunk_overlap_seconds: settings.chunk_overlap_seconds,
             api_keys: api_key_status.into(),
-            validation: validate_processing_settings(&settings),
+            validation: validate_processing_settings_with_resources(&settings, resource_dir),
         }
     }
+}
+
+fn bundled_resource_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    app.path().resource_dir().map_err(|error| error.to_string())
 }
 
 impl From<ApiKeyStatus> for ApiKeyStatusSummary {

@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 pub struct AppSettings {
     pub library_folder: Option<PathBuf>,
     pub ffmpeg_path: Option<PathBuf>,
+    pub ffmpeg_setup_mode: ToolSetupMode,
     pub whisper_cpp_path: Option<PathBuf>,
     pub model_path: Option<PathBuf>,
     pub whisper_cpp_setup_mode: ToolSetupMode,
@@ -26,10 +27,11 @@ impl Default for AppSettings {
         Self {
             library_folder: None,
             ffmpeg_path: None,
+            ffmpeg_setup_mode: ToolSetupMode::Bundled,
             whisper_cpp_path: None,
             model_path: None,
-            whisper_cpp_setup_mode: ToolSetupMode::Choose,
-            model_setup_mode: ToolSetupMode::Choose,
+            whisper_cpp_setup_mode: ToolSetupMode::Bundled,
+            model_setup_mode: ToolSetupMode::Bundled,
             default_provider: DefaultProvider::Unset,
             allow_cloud_summarization: false,
             storage_mode: StorageMode::Link,
@@ -60,6 +62,16 @@ pub enum StorageMode {
 pub enum ToolSetupMode {
     Choose,
     Download,
+    Bundled,
+}
+
+pub const BUNDLED_MODEL_RELATIVE_PATH: &str = "models/whisper/ggml-large-v3.bin";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BundledProcessingTools {
+    pub ffmpeg_path: PathBuf,
+    pub whisper_cpp_path: PathBuf,
+    pub model_path: PathBuf,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -130,27 +142,54 @@ pub fn save_app_settings(path: impl AsRef<Path>, settings: &AppSettings) -> Sett
 }
 
 pub fn validate_processing_settings(settings: &AppSettings) -> SettingsValidation {
-    let ffmpeg_path_valid = path_is_existing_file(&settings.ffmpeg_path);
-    let whisper_cpp_path_valid = settings.whisper_cpp_setup_mode == ToolSetupMode::Choose
-        && path_is_existing_file(&settings.whisper_cpp_path);
-    let model_path_valid = settings.model_setup_mode == ToolSetupMode::Choose
-        && path_is_existing_file(&settings.model_path);
+    validate_processing_settings_with_resources(settings, None)
+}
+
+pub fn validate_processing_settings_with_resources(
+    settings: &AppSettings,
+    resource_dir: Option<&Path>,
+) -> SettingsValidation {
+    let bundled_tools = resource_dir.map(bundled_processing_tools);
+    let ffmpeg_path_valid = tool_path_is_valid(
+        settings.ffmpeg_setup_mode,
+        &settings.ffmpeg_path,
+        bundled_tools
+            .as_ref()
+            .map(|tools| tools.ffmpeg_path.as_path()),
+    );
+    let whisper_cpp_path_valid = tool_path_is_valid(
+        settings.whisper_cpp_setup_mode,
+        &settings.whisper_cpp_path,
+        bundled_tools
+            .as_ref()
+            .map(|tools| tools.whisper_cpp_path.as_path()),
+    );
+    let model_path_valid = tool_path_is_valid(
+        settings.model_setup_mode,
+        &settings.model_path,
+        bundled_tools
+            .as_ref()
+            .map(|tools| tools.model_path.as_path()),
+    );
     let mut errors = Vec::new();
 
     if !ffmpeg_path_valid {
-        errors.push("FFmpeg path must point to an existing file".to_string());
+        errors.push(tool_error_message("FFmpeg", settings.ffmpeg_setup_mode));
     }
 
     if settings.whisper_cpp_setup_mode == ToolSetupMode::Download {
         errors.push("Download whisper.cpp before processing".to_string());
     } else if !whisper_cpp_path_valid {
-        errors.push("whisper.cpp path must point to an existing file".to_string());
+        errors.push(tool_error_message(
+            "whisper.cpp",
+            settings.whisper_cpp_setup_mode,
+        ));
     }
 
     if settings.model_setup_mode == ToolSetupMode::Download {
         errors.push("Download model before processing".to_string());
     } else if !model_path_valid {
-        errors.push("Model path must point to an existing file".to_string());
+        errors.push(tool_error_message("Model", settings.model_setup_mode));
     }
 
     if settings.chunk_length_seconds == 0 {
@@ -170,8 +209,60 @@ pub fn validate_processing_settings(settings: &AppSettings) -> SettingsValidatio
     }
 }
 
+pub fn bundled_processing_tools(resource_dir: impl AsRef<Path>) -> BundledProcessingTools {
+    let resource_dir = resource_dir.as_ref();
+
+    BundledProcessingTools {
+        ffmpeg_path: resource_dir
+            .join("binaries")
+            .join(platform_sidecar_name("ffmpeg")),
+        whisper_cpp_path: resource_dir
+            .join("binaries")
+            .join(platform_sidecar_name("whisper-cli")),
+        model_path: resource_dir.join(BUNDLED_MODEL_RELATIVE_PATH),
+    }
+}
+
+fn tool_path_is_valid(
+    setup_mode: ToolSetupMode,
+    chosen_path: &Option<PathBuf>,
+    bundled_path: Option<&Path>,
+) -> bool {
+    match setup_mode {
+        ToolSetupMode::Choose => path_is_existing_file(chosen_path),
+        ToolSetupMode::Download => false,
+        ToolSetupMode::Bundled => bundled_path.is_some_and(Path::is_file),
+    }
+}
+
+fn tool_error_message(label: &str, setup_mode: ToolSetupMode) -> String {
+    match setup_mode {
+        ToolSetupMode::Choose => format!("{label} path must point to an existing file"),
+        ToolSetupMode::Download => format!("Download {label} before processing"),
+        ToolSetupMode::Bundled => format!("Bundled {label} file is missing from app resources"),
+    }
+}
+
 fn path_is_existing_file(path: &Option<PathBuf>) -> bool {
     path.as_ref().is_some_and(|path| path.is_file())
+}
+
+fn platform_sidecar_name(base_name: &str) -> String {
+    let target_triple = if cfg!(target_os = "windows") {
+        "x86_64-pc-windows-msvc"
+    } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        "aarch64-apple-darwin"
+    } else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+        "x86_64-apple-darwin"
+    } else {
+        "unknown"
+    };
+
+    if cfg!(target_os = "windows") {
+        format!("{base_name}-{target_triple}.exe")
+    } else {
+        format!("{base_name}-{target_triple}")
+    }
 }
 
 #[cfg(test)]
@@ -220,6 +311,7 @@ mod tests {
         let settings = AppSettings {
             library_folder: Some(PathBuf::from("C:/VideoKnowledgeLibrary")),
             ffmpeg_path: Some(PathBuf::from("C:/tools/ffmpeg.exe")),
+            ffmpeg_setup_mode: ToolSetupMode::Choose,
             whisper_cpp_path: Some(PathBuf::from("C:/tools/whisper-cli.exe")),
             model_path: Some(PathBuf::from("C:/models/ggml-large-v3.bin")),
             whisper_cpp_setup_mode: ToolSetupMode::Download,
@@ -288,6 +380,7 @@ mod tests {
 
         let settings = AppSettings {
             ffmpeg_path: Some(ffmpeg_path.clone()),
+            ffmpeg_setup_mode: ToolSetupMode::Choose,
             whisper_cpp_path: Some(whisper_path.clone()),
             model_path: Some(model_path.clone()),
             whisper_cpp_setup_mode: ToolSetupMode::Choose,
@@ -313,6 +406,7 @@ mod tests {
         fs::write(&ffmpeg_path, b"tool").expect("write temporary ffmpeg file");
         let settings = AppSettings {
             ffmpeg_path: Some(ffmpeg_path.clone()),
+            ffmpeg_setup_mode: ToolSetupMode::Choose,
             whisper_cpp_setup_mode: ToolSetupMode::Download,
             model_setup_mode: ToolSetupMode::Download,
             ..AppSettings::default()
@@ -330,5 +424,43 @@ mod tests {
             .contains(&"Download model before processing".to_string()));
 
         fs::remove_file(ffmpeg_path).expect("remove temporary ffmpeg file");
+    }
+
+    #[test]
+    fn validation_accepts_bundled_processing_tools() {
+        let resource_dir = std::env::temp_dir().join(format!(
+            "vibe-video-transcript-manager-resources-{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("system time should be after unix epoch")
+                .as_nanos()
+        ));
+        let tools = bundled_processing_tools(&resource_dir);
+
+        fs::create_dir_all(tools.ffmpeg_path.parent().expect("ffmpeg parent"))
+            .expect("create bundled binary dir");
+        fs::create_dir_all(tools.model_path.parent().expect("model parent"))
+            .expect("create bundled model dir");
+
+        for path in [
+            &tools.ffmpeg_path,
+            &tools.whisper_cpp_path,
+            &tools.model_path,
+        ] {
+            fs::write(path, b"bundled").expect("write bundled test asset");
+        }
+
+        let settings = AppSettings::default();
+
+        let validation =
+            validate_processing_settings_with_resources(&settings, Some(&resource_dir));
+
+        assert!(validation.can_process);
+        assert!(validation.ffmpeg_path_valid);
+        assert!(validation.whisper_cpp_path_valid);
+        assert!(validation.model_path_valid);
+        assert!(validation.errors.is_empty());
+
+        fs::remove_dir_all(resource_dir).expect("remove temporary resource dir");
     }
 }

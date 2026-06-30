@@ -12,12 +12,16 @@ Install these before running the project:
 - Rust via rustup
 - Microsoft Edge WebView2 Runtime
 - Windows Visual Studio Build Tools with C++ desktop build tools and Windows SDK
+- CMake for macOS `whisper.cpp` CLI builds
 
-Optional runtime tools configured inside the app Settings screen:
+Bundled runtime tools are prepared by `npm install`:
 
-- FFmpeg executable
-- whisper.cpp executable
-- Whisper model file, for example `ggml-large-v3.bin`
+- FFmpeg
+- whisper.cpp
+- Whisper `ggml-large-v3.bin` model
+
+The app Settings screen still supports user-selected tool/model paths as an
+override for development or custom builds.
 
 ## Install Dependencies
 
@@ -28,6 +32,18 @@ npm.cmd install
 ```
 
 Use `npm.cmd` on Windows if PowerShell blocks `npm.ps1` because of execution policy.
+
+For dependency-only installs without downloading or building bundled assets:
+
+```powershell
+$env:VVT_SKIP_ASSET_DOWNLOAD = "1"; npm.cmd install
+```
+
+To prepare tools but skip the large model:
+
+```powershell
+$env:VVT_SKIP_MODEL_DOWNLOAD = "1"; npm.cmd run assets:prepare
+```
 
 ## Run The Desktop App
 
@@ -63,9 +79,8 @@ In the desktop app:
 
 1. Open `Settings`.
 2. Choose a library folder.
-3. Set FFmpeg path using `Browse`.
-4. For `whisper.cpp` and `Model`, choose either `Choose file` or `Download`.
-5. Save settings.
+3. Keep FFmpeg, `whisper.cpp`, and Model set to `Bundled`, or choose custom paths.
+4. Save settings.
 
 The library folder is initialized with:
 

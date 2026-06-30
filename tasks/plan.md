@@ -984,7 +984,8 @@ High-risk work should happen early enough to expose blockers: Tauri scaffold, SQ
 
 - [ ] `npm run tauri build` produces a macOS bundle on macOS.
 - [ ] Windows build process is documented and runnable on a Windows machine/CI later.
-- [ ] Packaging decision for binaries/models is documented.
+- [ ] Bundled build profile includes FFmpeg, `whisper.cpp`, and `ggml-large-v3.bin` from release asset folders.
+- [ ] Packaging decision for binaries/models is documented: release installers bundle them by default; user-selected paths remain as overrides.
 
 **Verification:**
 
@@ -1061,8 +1062,7 @@ High-risk work should happen early enough to expose blockers: Tauri scaffold, SQ
 - Should AI Chat with Library be included in MVP or deferred to Phase 2?
 - Should OpenAI or Gemini be the default provider when both keys exist?
 - Should MVP require both OpenAI and Gemini, or one provider first and the second immediately after?
-- Should FFmpeg and `whisper.cpp` be bundled, sidecar-managed, or configured by user path for MVP?
-- Should the `large-v3` model be downloaded by the app, bundled separately, or selected manually?
+- Decision: FFmpeg, `whisper.cpp`, and `large-v3` are bundled into macOS/Windows release installers; user-selected paths remain available as overrides.
 - What minimum Windows and macOS versions should be supported?
 - Should secret storage use OS keychain integration or Tauri Stronghold?
 - Is DOCX export mandatory for the first MVP release, or can it follow Markdown/JSON/SRT/VTT?

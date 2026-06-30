@@ -10,10 +10,11 @@ function defaultSettings(): AppSettingsSummary {
   return {
     libraryFolder: null,
     ffmpegPath: null,
+    ffmpegSetupMode: "bundled",
     whisperCppPath: null,
     modelPath: null,
-    whisperCppSetupMode: "choose",
-    modelSetupMode: "choose",
+    whisperCppSetupMode: "bundled",
+    modelSetupMode: "bundled",
     defaultProvider: "unset",
     allowCloudSummarization: false,
     storageMode: "link",
@@ -87,6 +88,7 @@ describe("SettingsScreen", () => {
       ...defaultSettings(),
       libraryFolder: libraryPath,
       ffmpegPath: "C:\\tools\\ffmpeg.exe",
+      ffmpegSetupMode: "choose",
       defaultProvider: "openai",
       allowCloudSummarization: true,
     });
@@ -105,20 +107,23 @@ describe("SettingsScreen", () => {
 
     await waitFor(() => expect(api.loadAppSettings).toHaveBeenCalled());
 
+    fireEvent.change(screen.getByLabelText("FFmpeg mode"), {
+      target: { value: "choose" },
+    });
     fireEvent.change(screen.getByLabelText("FFmpeg path"), {
       target: { value: "C:\\tools\\ffmpeg.exe" },
-    });
-    fireEvent.change(screen.getByLabelText("whisper.cpp path"), {
-      target: { value: "C:\\tools\\whisper-cli.exe" },
-    });
-    fireEvent.change(screen.getByLabelText("Model path"), {
-      target: { value: "C:\\models\\ggml-large-v3.bin" },
     });
     fireEvent.change(screen.getByLabelText("whisper.cpp mode"), {
       target: { value: "choose" },
     });
+    fireEvent.change(screen.getByLabelText("whisper.cpp path"), {
+      target: { value: "C:\\tools\\whisper-cli.exe" },
+    });
     fireEvent.change(screen.getByLabelText("Model mode"), {
       target: { value: "choose" },
+    });
+    fireEvent.change(screen.getByLabelText("Model path"), {
+      target: { value: "C:\\models\\ggml-large-v3.bin" },
     });
     fireEvent.change(screen.getByLabelText("Default provider"), {
       target: { value: "openai" },
@@ -133,6 +138,7 @@ describe("SettingsScreen", () => {
     expect(api.saveAppSettings).toHaveBeenCalledWith(
       expect.objectContaining({
         ffmpegPath: "C:\\tools\\ffmpeg.exe",
+        ffmpegSetupMode: "choose",
         whisperCppPath: "C:\\tools\\whisper-cli.exe",
         modelPath: "C:\\models\\ggml-large-v3.bin",
         whisperCppSetupMode: "choose",
@@ -153,10 +159,16 @@ describe("SettingsScreen", () => {
     render(<SettingsScreen api={api} />);
 
     await waitFor(() => expect(api.loadAppSettings).toHaveBeenCalled());
+    fireEvent.change(screen.getByLabelText("FFmpeg mode"), {
+      target: { value: "choose" },
+    });
     fireEvent.click(screen.getByLabelText("FFmpeg path").parentElement?.querySelector("button") as HTMLButtonElement);
     expect(await screen.findByText("FFmpeg selected")).toBeInTheDocument();
     expect(screen.getByLabelText("FFmpeg path")).toHaveValue("C:\\tools\\ffmpeg.exe");
 
+    fireEvent.change(screen.getByLabelText("whisper.cpp mode"), {
+      target: { value: "choose" },
+    });
     fireEvent.click(screen.getByLabelText("whisper.cpp path").parentElement?.querySelector("button") as HTMLButtonElement);
     expect(await screen.findByText("whisper.cpp selected")).toBeInTheDocument();
     expect(screen.getByLabelText("whisper.cpp path")).toHaveValue("C:\\tools\\whisper-cli.exe");
@@ -173,6 +185,7 @@ describe("SettingsScreen", () => {
     expect(api.saveAppSettings).toHaveBeenCalledWith(
       expect.objectContaining({
         ffmpegPath: "C:\\tools\\ffmpeg.exe",
+        ffmpegSetupMode: "choose",
         whisperCppSetupMode: "download",
         modelSetupMode: "download",
       }),

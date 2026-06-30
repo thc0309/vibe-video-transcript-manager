@@ -414,15 +414,14 @@ MVP success:
 - Search results show matching transcript snippets with timestamps and can open the video at that time.
 - User can create searchable general Markdown notes per video.
 - User can export Markdown, Word, JSON, SRT, and VTT.
-- Settings support library folder, provider/API keys, FFmpeg path, whisper.cpp path, model path, quality mode, privacy, storage, and cleanup controls.
+- Settings support library folder, provider/API keys, bundled or user-selected FFmpeg path, bundled or user-selected whisper.cpp path, bundled or user-selected model path, quality mode, privacy, storage, and cleanup controls.
 - Video/audio files are not sent to cloud providers.
 
 ## Open Questions
 
 - Should AI Chat with Library be included in MVP or deferred to Phase 2?
 - Should OpenAI or Gemini be the default provider when both API keys are configured?
-- Should the app bundle FFmpeg and `whisper.cpp`, or require users to configure paths initially?
-- Should the `large-v3` model be downloaded by the app, bundled separately, or manually selected by the user?
+- Decision: FFmpeg, `whisper.cpp`, and the default `large-v3` model are bundled into release installers for macOS and Windows so end users do not need to download them separately. User-selected paths remain available for overrides and development.
 - What is the minimum supported Windows and macOS version?
 - Should API keys be stored through Tauri plugins, OS keychain integration, or encrypted local config?
 - Should Word export be required in the first MVP release, or allowed after Markdown/JSON/SRT/VTT?

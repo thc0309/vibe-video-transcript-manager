@@ -18,7 +18,7 @@ export interface LibrarySettingsSummary {
 
 export type DefaultProvider = "unset" | "openai" | "gemini";
 export type StorageMode = "link" | "copy";
-export type ToolSetupMode = "choose" | "download";
+export type ToolSetupMode = "choose" | "download" | "bundled";
 
 export interface SettingsValidation {
   ffmpegPathValid: boolean;
@@ -36,6 +36,7 @@ export interface ApiKeyStatusSummary {
 export interface AppSettingsSummary {
   libraryFolder: string | null;
   ffmpegPath: string | null;
+  ffmpegSetupMode: ToolSetupMode;
   whisperCppPath: string | null;
   modelPath: string | null;
   whisperCppSetupMode: ToolSetupMode;
@@ -53,6 +54,7 @@ export interface AppSettingsSummary {
 export interface AppSettingsInput {
   libraryFolder?: string;
   ffmpegPath?: string;
+  ffmpegSetupMode: ToolSetupMode;
   whisperCppPath?: string;
   modelPath?: string;
   whisperCppSetupMode: ToolSetupMode;
@@ -320,10 +322,11 @@ function defaultAppSettings(): AppSettingsSummary {
   return {
     libraryFolder: null,
     ffmpegPath: null,
+    ffmpegSetupMode: "bundled",
     whisperCppPath: null,
     modelPath: null,
-    whisperCppSetupMode: "choose",
-    modelSetupMode: "choose",
+    whisperCppSetupMode: "bundled",
+    modelSetupMode: "bundled",
     defaultProvider: "unset",
     allowCloudSummarization: false,
     storageMode: "link",

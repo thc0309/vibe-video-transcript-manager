@@ -5,7 +5,14 @@ import tseslint from "typescript-eslint";
 
 export default tseslint.config(
   {
-    ignores: ["dist", "node_modules", "src-tauri/target"],
+    ignores: [
+      ".asset-cache",
+      "dist",
+      "node_modules",
+      "src-tauri/binaries",
+      "src-tauri/resources",
+      "src-tauri/target",
+    ],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,
@@ -29,6 +36,16 @@ export default tseslint.config(
         "warn",
         { allowConstantExport: true },
       ],
+    },
+  },
+  {
+    files: ["scripts/**/*.mjs"],
+    languageOptions: {
+      ecmaVersion: 2024,
+      globals: {
+        console: "readonly",
+        process: "readonly",
+      },
     },
   },
 );

@@ -63,12 +63,14 @@ export function SettingsScreen({ api }: SettingsScreenProps) {
   const [libraryFolders, setLibraryFolders] =
     useState<LibraryFolderSummary | null>(null);
   const [ffmpegPath, setFfmpegPath] = useState("");
+  const [ffmpegSetupMode, setFfmpegSetupMode] =
+    useState<ToolSetupMode>("bundled");
   const [whisperCppPath, setWhisperCppPath] = useState("");
   const [modelPath, setModelPath] = useState("");
   const [whisperCppSetupMode, setWhisperCppSetupMode] =
-    useState<ToolSetupMode>("choose");
+    useState<ToolSetupMode>("bundled");
   const [modelSetupMode, setModelSetupMode] =
-    useState<ToolSetupMode>("choose");
+    useState<ToolSetupMode>("bundled");
   const [defaultProvider, setDefaultProvider] =
     useState<DefaultProvider>("unset");
   const [storageMode, setStorageMode] = useState<StorageMode>("link");
@@ -85,6 +87,7 @@ export function SettingsScreen({ api }: SettingsScreenProps) {
   function applySettings(settings: AppSettingsSummary) {
     setLibraryPath(settings.libraryFolder ?? "");
     setFfmpegPath(settings.ffmpegPath ?? "");
+    setFfmpegSetupMode(settings.ffmpegSetupMode);
     setWhisperCppPath(settings.whisperCppPath ?? "");
     setModelPath(settings.modelPath ?? "");
     setWhisperCppSetupMode(settings.whisperCppSetupMode);
@@ -155,6 +158,7 @@ export function SettingsScreen({ api }: SettingsScreenProps) {
       const savedSettings = await settingsApi.saveAppSettings({
         libraryFolder: libraryPath,
         ffmpegPath,
+        ffmpegSetupMode,
         whisperCppPath,
         modelPath,
         whisperCppSetupMode,
@@ -270,14 +274,17 @@ export function SettingsScreen({ api }: SettingsScreenProps) {
 
           <section className="rounded-md border border-stone-300 bg-white p-4 shadow-sm">
             <div className="grid gap-3 lg:grid-cols-3">
-              <PathInput
+              <ToolSetupField
                 id="ffmpeg-path"
-                label="FFmpeg path"
-                onChange={setFfmpegPath}
+                label="FFmpeg"
+                mode={ffmpegSetupMode}
                 onChoose={() =>
                   void choosePath("FFmpeg", settingsApi.chooseFfmpegFile, setFfmpegPath)
                 }
-                value={ffmpegPath}
+                onDownload={() => markDownloadPending("FFmpeg")}
+                onModeChange={setFfmpegSetupMode}
+                onPathChange={setFfmpegPath}
+                path={ffmpegPath}
               />
               <ToolSetupField
                 id="whisper-path"
@@ -467,6 +474,7 @@ function ToolSetupField({
         onChange={(value) => onModeChange(value as ToolSetupMode)}
         value={mode}
       >
+        <option value="bundled">Bundled</option>
         <option value="choose">Choose file</option>
         <option value="download">Download</option>
       </SelectField>
@@ -478,7 +486,7 @@ function ToolSetupField({
           onChoose={onChoose}
           value={path}
         />
-      ) : (
+      ) : mode === "download" ? (
         <button
           className="h-10 rounded-md border border-stone-300 bg-stone-50 px-3 text-sm font-semibold text-slate-900"
           onClick={onDownload}
@@ -486,6 +494,10 @@ function ToolSetupField({
         >
           Download
         </button>
+      ) : (
+        <p className="min-h-10 rounded-md border border-stone-200 bg-stone-50 px-3 py-2 text-sm font-normal text-slate-700">
+          Included with packaged app
+        </p>
       )}
     </div>
   );

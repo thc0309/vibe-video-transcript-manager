@@ -8,6 +8,7 @@
 .github/
 node_modules/
 dist/
+.asset-cache/
 src-tauri/target/
 src-tauri/gen/
 npm-debug.log*
