@@ -18,6 +18,7 @@ export interface LibrarySettingsSummary {
 
 export type DefaultProvider = "unset" | "openai" | "gemini";
 export type StorageMode = "link" | "copy";
+export type ToolSetupMode = "choose" | "download";
 
 export interface SettingsValidation {
   ffmpegPathValid: boolean;
@@ -37,6 +38,8 @@ export interface AppSettingsSummary {
   ffmpegPath: string | null;
   whisperCppPath: string | null;
   modelPath: string | null;
+  whisperCppSetupMode: ToolSetupMode;
+  modelSetupMode: ToolSetupMode;
   defaultProvider: DefaultProvider;
   allowCloudSummarization: boolean;
   storageMode: StorageMode;
@@ -52,6 +55,8 @@ export interface AppSettingsInput {
   ffmpegPath?: string;
   whisperCppPath?: string;
   modelPath?: string;
+  whisperCppSetupMode: ToolSetupMode;
+  modelSetupMode: ToolSetupMode;
   defaultProvider: DefaultProvider;
   allowCloudSummarization: boolean;
   storageMode: StorageMode;
@@ -163,6 +168,23 @@ export async function chooseVideoFolder() {
   });
 
   return typeof selected === "string" ? selected : null;
+}
+
+export async function chooseFfmpegFile() {
+  return chooseToolFile("Select FFmpeg executable");
+}
+
+export async function chooseWhisperCppFile() {
+  return chooseToolFile("Select whisper.cpp executable");
+}
+
+export async function chooseModelFile() {
+  return chooseToolFile("Select whisper model", [
+    {
+      name: "Whisper model",
+      extensions: ["bin"],
+    },
+  ]);
 }
 
 export function initializeLibraryFolder(path: string) {
@@ -277,12 +299,31 @@ function isTauriAvailable() {
   return "__TAURI_INTERNALS__" in window;
 }
 
+async function chooseToolFile(
+  title: string,
+  filters?: Array<{ name: string; extensions: string[] }>,
+) {
+  if (!isTauriAvailable()) {
+    return null;
+  }
+
+  const selected = await open({
+    filters,
+    multiple: false,
+    title,
+  });
+
+  return typeof selected === "string" ? selected : null;
+}
+
 function defaultAppSettings(): AppSettingsSummary {
   return {
     libraryFolder: null,
     ffmpegPath: null,
     whisperCppPath: null,
     modelPath: null,
+    whisperCppSetupMode: "choose",
+    modelSetupMode: "choose",
     defaultProvider: "unset",
     allowCloudSummarization: false,
     storageMode: "link",

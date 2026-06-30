@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use settings::app::{
     load_app_settings as load_settings_file, save_app_settings as save_settings_file,
     validate_processing_settings, AppSettings, DefaultProvider, SettingsValidation, StorageMode,
+    ToolSetupMode,
 };
 use storage::library::{initialize_library_folder as prepare_library_folder, LibraryFolders};
 use tauri::Manager;
@@ -52,6 +53,8 @@ pub struct AppSettingsSummary {
     pub ffmpeg_path: Option<String>,
     pub whisper_cpp_path: Option<String>,
     pub model_path: Option<String>,
+    pub whisper_cpp_setup_mode: ToolSetupMode,
+    pub model_setup_mode: ToolSetupMode,
     pub default_provider: DefaultProvider,
     pub allow_cloud_summarization: bool,
     pub storage_mode: StorageMode,
@@ -76,6 +79,8 @@ pub struct AppSettingsInput {
     pub ffmpeg_path: Option<String>,
     pub whisper_cpp_path: Option<String>,
     pub model_path: Option<String>,
+    pub whisper_cpp_setup_mode: ToolSetupMode,
+    pub model_setup_mode: ToolSetupMode,
     pub default_provider: DefaultProvider,
     pub allow_cloud_summarization: bool,
     pub storage_mode: StorageMode,
@@ -150,6 +155,8 @@ fn save_app_settings(
     existing.ffmpeg_path = normalize_optional_path(input.ffmpeg_path);
     existing.whisper_cpp_path = normalize_optional_path(input.whisper_cpp_path);
     existing.model_path = normalize_optional_path(input.model_path);
+    existing.whisper_cpp_setup_mode = input.whisper_cpp_setup_mode;
+    existing.model_setup_mode = input.model_setup_mode;
     existing.default_provider = input.default_provider;
     existing.allow_cloud_summarization = input.allow_cloud_summarization;
     existing.storage_mode = input.storage_mode;
@@ -295,6 +302,8 @@ impl AppSettingsSummary {
             ffmpeg_path: settings.ffmpeg_path.clone().map(display_path),
             whisper_cpp_path: settings.whisper_cpp_path.clone().map(display_path),
             model_path: settings.model_path.clone().map(display_path),
+            whisper_cpp_setup_mode: settings.whisper_cpp_setup_mode,
+            model_setup_mode: settings.model_setup_mode,
             default_provider: settings.default_provider,
             allow_cloud_summarization: settings.allow_cloud_summarization,
             storage_mode: settings.storage_mode,

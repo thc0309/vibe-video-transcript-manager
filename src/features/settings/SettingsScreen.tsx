@@ -12,6 +12,10 @@ import {
   type LibraryFolderSummary,
   type LibrarySettingsSummary,
   type StorageMode,
+  type ToolSetupMode,
+  chooseFfmpegFile,
+  chooseModelFile,
+  chooseWhisperCppFile,
 } from "../../lib/tauri";
 
 export interface SettingsApi {
@@ -20,6 +24,9 @@ export interface SettingsApi {
   loadLibrarySettings: () => Promise<LibrarySettingsSummary | null>;
   loadAppSettings: () => Promise<AppSettingsSummary>;
   saveAppSettings: (settings: AppSettingsInput) => Promise<AppSettingsSummary>;
+  chooseFfmpegFile: () => Promise<string | null>;
+  chooseWhisperCppFile: () => Promise<string | null>;
+  chooseModelFile: () => Promise<string | null>;
 }
 
 interface SettingsScreenProps {
@@ -32,6 +39,9 @@ const defaultApi: SettingsApi = {
   loadLibrarySettings,
   loadAppSettings,
   saveAppSettings,
+  chooseFfmpegFile,
+  chooseWhisperCppFile,
+  chooseModelFile,
 };
 
 const folderRows: Array<{
@@ -55,6 +65,10 @@ export function SettingsScreen({ api }: SettingsScreenProps) {
   const [ffmpegPath, setFfmpegPath] = useState("");
   const [whisperCppPath, setWhisperCppPath] = useState("");
   const [modelPath, setModelPath] = useState("");
+  const [whisperCppSetupMode, setWhisperCppSetupMode] =
+    useState<ToolSetupMode>("choose");
+  const [modelSetupMode, setModelSetupMode] =
+    useState<ToolSetupMode>("choose");
   const [defaultProvider, setDefaultProvider] =
     useState<DefaultProvider>("unset");
   const [storageMode, setStorageMode] = useState<StorageMode>("link");
@@ -73,6 +87,8 @@ export function SettingsScreen({ api }: SettingsScreenProps) {
     setFfmpegPath(settings.ffmpegPath ?? "");
     setWhisperCppPath(settings.whisperCppPath ?? "");
     setModelPath(settings.modelPath ?? "");
+    setWhisperCppSetupMode(settings.whisperCppSetupMode);
+    setModelSetupMode(settings.modelSetupMode);
     setDefaultProvider(settings.defaultProvider);
     setStorageMode(settings.storageMode);
     setAllowCloudSummarization(settings.allowCloudSummarization);
@@ -141,6 +157,8 @@ export function SettingsScreen({ api }: SettingsScreenProps) {
         ffmpegPath,
         whisperCppPath,
         modelPath,
+        whisperCppSetupMode,
+        modelSetupMode,
         defaultProvider,
         allowCloudSummarization,
         storageMode,
@@ -162,6 +180,34 @@ export function SettingsScreen({ api }: SettingsScreenProps) {
     } finally {
       setIsBusy(false);
     }
+  }
+
+  async function choosePath(
+    label: string,
+    picker: () => Promise<string | null>,
+    onChange: (value: string) => void,
+  ) {
+    setIsBusy(true);
+    setStatus(`Choosing ${label}`);
+
+    try {
+      const path = await picker();
+
+      if (path) {
+        onChange(path);
+        setStatus(`${label} selected`);
+      } else {
+        setStatus("Settings loaded");
+      }
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "File selection failed");
+    } finally {
+      setIsBusy(false);
+    }
+  }
+
+  function markDownloadPending(label: string) {
+    setStatus(`${label} download pending`);
   }
 
   return (
@@ -228,19 +274,38 @@ export function SettingsScreen({ api }: SettingsScreenProps) {
                 id="ffmpeg-path"
                 label="FFmpeg path"
                 onChange={setFfmpegPath}
+                onChoose={() =>
+                  void choosePath("FFmpeg", settingsApi.chooseFfmpegFile, setFfmpegPath)
+                }
                 value={ffmpegPath}
               />
-              <PathInput
+              <ToolSetupField
                 id="whisper-path"
-                label="whisper.cpp path"
-                onChange={setWhisperCppPath}
-                value={whisperCppPath}
+                label="whisper.cpp"
+                mode={whisperCppSetupMode}
+                onChoose={() =>
+                  void choosePath(
+                    "whisper.cpp",
+                    settingsApi.chooseWhisperCppFile,
+                    setWhisperCppPath,
+                  )
+                }
+                onDownload={() => markDownloadPending("whisper.cpp")}
+                onModeChange={setWhisperCppSetupMode}
+                onPathChange={setWhisperCppPath}
+                path={whisperCppPath}
               />
-              <PathInput
+              <ToolSetupField
                 id="model-path"
-                label="Model path"
-                onChange={setModelPath}
-                value={modelPath}
+                label="Model"
+                mode={modelSetupMode}
+                onChoose={() =>
+                  void choosePath("model", settingsApi.chooseModelFile, setModelPath)
+                }
+                onDownload={() => markDownloadPending("Model")}
+                onModeChange={setModelSetupMode}
+                onPathChange={setModelPath}
+                path={modelPath}
               />
             </div>
           </section>
@@ -343,19 +408,86 @@ interface TextFieldProps {
   label: string;
   value: string;
   onChange: (value: string) => void;
+  onChoose?: () => void;
 }
 
-function PathInput({ id, label, onChange, value }: TextFieldProps) {
+function PathInput({ id, label, onChange, onChoose, value }: TextFieldProps) {
   return (
-    <label className="flex min-w-0 flex-col gap-1 text-sm font-semibold text-slate-950" htmlFor={id}>
-      {label}
-      <input
-        className="h-10 rounded-md border border-stone-300 px-3 text-sm font-normal text-slate-800 outline-none transition focus:border-emerald-600"
-        id={id}
-        onChange={(event) => onChange(event.target.value)}
-        value={value}
-      />
-    </label>
+    <div className="flex min-w-0 flex-col gap-1">
+      <label className="text-sm font-semibold text-slate-950" htmlFor={id}>
+        {label}
+      </label>
+      <div className="flex gap-2">
+        <input
+          className="h-10 min-w-0 flex-1 rounded-md border border-stone-300 px-3 text-sm font-normal text-slate-800 outline-none transition focus:border-emerald-600"
+          id={id}
+          onChange={(event) => onChange(event.target.value)}
+          value={value}
+        />
+        {onChoose && (
+          <button
+            className="h-10 shrink-0 rounded-md border border-stone-300 px-3 text-sm font-semibold text-slate-900"
+            onClick={onChoose}
+            type="button"
+          >
+            Browse
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+interface ToolSetupFieldProps {
+  id: string;
+  label: string;
+  mode: ToolSetupMode;
+  path: string;
+  onModeChange: (mode: ToolSetupMode) => void;
+  onPathChange: (path: string) => void;
+  onChoose: () => void;
+  onDownload: () => void;
+}
+
+function ToolSetupField({
+  id,
+  label,
+  mode,
+  onChoose,
+  onDownload,
+  onModeChange,
+  onPathChange,
+  path,
+}: ToolSetupFieldProps) {
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      <SelectField
+        id={`${id}-mode`}
+        label={`${label} mode`}
+        onChange={(value) => onModeChange(value as ToolSetupMode)}
+        value={mode}
+      >
+        <option value="choose">Choose file</option>
+        <option value="download">Download</option>
+      </SelectField>
+      {mode === "choose" ? (
+        <PathInput
+          id={id}
+          label={`${label} path`}
+          onChange={onPathChange}
+          onChoose={onChoose}
+          value={path}
+        />
+      ) : (
+        <button
+          className="h-10 rounded-md border border-stone-300 bg-stone-50 px-3 text-sm font-semibold text-slate-900"
+          onClick={onDownload}
+          type="button"
+        >
+          Download
+        </button>
+      )}
+    </div>
   );
 }
 

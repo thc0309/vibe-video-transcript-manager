@@ -11,6 +11,8 @@ pub struct AppSettings {
     pub ffmpeg_path: Option<PathBuf>,
     pub whisper_cpp_path: Option<PathBuf>,
     pub model_path: Option<PathBuf>,
+    pub whisper_cpp_setup_mode: ToolSetupMode,
+    pub model_setup_mode: ToolSetupMode,
     pub default_provider: DefaultProvider,
     pub allow_cloud_summarization: bool,
     pub storage_mode: StorageMode,
@@ -26,6 +28,8 @@ impl Default for AppSettings {
             ffmpeg_path: None,
             whisper_cpp_path: None,
             model_path: None,
+            whisper_cpp_setup_mode: ToolSetupMode::Choose,
+            model_setup_mode: ToolSetupMode::Choose,
             default_provider: DefaultProvider::Unset,
             allow_cloud_summarization: false,
             storage_mode: StorageMode::Link,
@@ -49,6 +53,13 @@ pub enum DefaultProvider {
 pub enum StorageMode {
     Link,
     Copy,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ToolSetupMode {
+    Choose,
+    Download,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -120,19 +131,25 @@ pub fn save_app_settings(path: impl AsRef<Path>, settings: &AppSettings) -> Sett
 
 pub fn validate_processing_settings(settings: &AppSettings) -> SettingsValidation {
     let ffmpeg_path_valid = path_is_existing_file(&settings.ffmpeg_path);
-    let whisper_cpp_path_valid = path_is_existing_file(&settings.whisper_cpp_path);
-    let model_path_valid = path_is_existing_file(&settings.model_path);
+    let whisper_cpp_path_valid = settings.whisper_cpp_setup_mode == ToolSetupMode::Choose
+        && path_is_existing_file(&settings.whisper_cpp_path);
+    let model_path_valid = settings.model_setup_mode == ToolSetupMode::Choose
+        && path_is_existing_file(&settings.model_path);
     let mut errors = Vec::new();
 
     if !ffmpeg_path_valid {
         errors.push("FFmpeg path must point to an existing file".to_string());
     }
 
-    if !whisper_cpp_path_valid {
+    if settings.whisper_cpp_setup_mode == ToolSetupMode::Download {
+        errors.push("Download whisper.cpp before processing".to_string());
+    } else if !whisper_cpp_path_valid {
         errors.push("whisper.cpp path must point to an existing file".to_string());
     }
 
-    if !model_path_valid {
+    if settings.model_setup_mode == ToolSetupMode::Download {
+        errors.push("Download model before processing".to_string());
+    } else if !model_path_valid {
         errors.push("Model path must point to an existing file".to_string());
     }
 
@@ -205,6 +222,8 @@ mod tests {
             ffmpeg_path: Some(PathBuf::from("C:/tools/ffmpeg.exe")),
             whisper_cpp_path: Some(PathBuf::from("C:/tools/whisper-cli.exe")),
             model_path: Some(PathBuf::from("C:/models/ggml-large-v3.bin")),
+            whisper_cpp_setup_mode: ToolSetupMode::Download,
+            model_setup_mode: ToolSetupMode::Choose,
             default_provider: DefaultProvider::Gemini,
             allow_cloud_summarization: true,
             storage_mode: StorageMode::Copy,
@@ -271,6 +290,8 @@ mod tests {
             ffmpeg_path: Some(ffmpeg_path.clone()),
             whisper_cpp_path: Some(whisper_path.clone()),
             model_path: Some(model_path.clone()),
+            whisper_cpp_setup_mode: ToolSetupMode::Choose,
+            model_setup_mode: ToolSetupMode::Choose,
             chunk_length_seconds: 600,
             chunk_overlap_seconds: 10,
             ..AppSettings::default()
@@ -284,5 +305,30 @@ mod tests {
         for path in [ffmpeg_path, whisper_path, model_path] {
             fs::remove_file(path).expect("remove temporary tool file");
         }
+    }
+
+    #[test]
+    fn validation_tracks_download_mode_as_not_ready() {
+        let ffmpeg_path = unique_tool_path("ffmpeg");
+        fs::write(&ffmpeg_path, b"tool").expect("write temporary ffmpeg file");
+        let settings = AppSettings {
+            ffmpeg_path: Some(ffmpeg_path.clone()),
+            whisper_cpp_setup_mode: ToolSetupMode::Download,
+            model_setup_mode: ToolSetupMode::Download,
+            ..AppSettings::default()
+        };
+
+        let validation = validate_processing_settings(&settings);
+
+        assert!(!validation.can_process);
+        assert!(validation.ffmpeg_path_valid);
+        assert!(validation
+            .errors
+            .contains(&"Download whisper.cpp before processing".to_string()));
+        assert!(validation
+            .errors
+            .contains(&"Download model before processing".to_string()));
+
+        fs::remove_file(ffmpeg_path).expect("remove temporary ffmpeg file");
     }
 }
