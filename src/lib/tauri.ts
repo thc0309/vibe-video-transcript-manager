@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { open } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 
 export interface LibraryFolderSummary {
   root: string;
@@ -328,14 +328,26 @@ export function setVideoCategory(videoId: string, categoryId: number | null) {
   });
 }
 
-export function exportVideoArtifacts(videoId: string) {
+export async function exportVideoArtifacts(videoId: string, suggestedName?: string) {
   if (!isTauriAvailable()) {
-    return Promise.reject(new Error("Desktop runtime unavailable"));
+    throw new Error("Desktop runtime unavailable");
   }
 
-  return invoke<ExportPaths>("export_video_artifacts", {
-    input: { videoId },
+  const destinationPath = await save({
+    title: "Export Video Workspace",
+    defaultPath: `${sanitizeExportName(suggestedName ?? videoId)}.zip`,
+    filters: [{ name: "ZIP Archive", extensions: ["zip"] }],
   });
+
+  if (!destinationPath) {
+    return false;
+  }
+
+  await invoke("export_video_artifacts", {
+    input: { videoId, destinationPath },
+  });
+
+  return true;
 }
 
 export async function chooseLibraryFolder() {
@@ -511,6 +523,16 @@ export function listLibraryVideos() {
   return invoke<VideoSummary[]>("list_library_videos");
 }
 
+export function deleteLibraryVideo(videoId: string) {
+  if (!isTauriAvailable()) {
+    return Promise.reject(new Error("Desktop runtime unavailable"));
+  }
+
+  return invoke<VideoSummary>("delete_library_video", {
+    input: { videoId },
+  });
+}
+
 export function listProcessingJobs() {
   if (!isTauriAvailable()) {
     return Promise.resolve([] satisfies ProcessingJob[]);
@@ -583,6 +605,33 @@ export function transitionProcessingJob(
 
 function isTauriAvailable() {
   return "__TAURI_INTERNALS__" in window;
+}
+
+function sanitizeExportName(value: string) {
+  const normalized = value.trim().replace(/[<>:"/\\|?*\u0000-\u001F]+/g, "-");
+  return normalized.length > 0 ? normalized : "video-export";
+}
+
+export function tauriErrorMessage(error: unknown, fallback: string) {
+  if (error instanceof Error && error.message.trim()) {
+    return error.message;
+  }
+
+  if (typeof error === "string" && error.trim()) {
+    return error;
+  }
+
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "message" in error &&
+    typeof error.message === "string" &&
+    error.message.trim()
+  ) {
+    return error.message;
+  }
+
+  return fallback;
 }
 
 async function chooseToolFile(

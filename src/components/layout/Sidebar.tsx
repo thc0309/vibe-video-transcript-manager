@@ -43,7 +43,7 @@ export function Sidebar({
               </p>
               <div className="space-y-1">
                 {appRoutes
-                  .filter((route) => route.section === section.id)
+                  .filter((route) => route.section === section.id && route.id !== "detail")
                   .map((route) => {
                     const isActive = route.id === activeRouteId;
 

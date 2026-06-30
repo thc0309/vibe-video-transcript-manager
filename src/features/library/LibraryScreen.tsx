@@ -1,9 +1,16 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
-import { listLibraryVideos, type AppLanguage, type VideoSummary } from "../../lib/tauri";
+import {
+  deleteLibraryVideo,
+  listLibraryVideos,
+  tauriErrorMessage,
+  type AppLanguage,
+  type VideoSummary,
+} from "../../lib/tauri";
 
 export interface LibraryApi {
   listLibraryVideos: () => Promise<VideoSummary[]>;
+  deleteLibraryVideo: (videoId: string) => Promise<VideoSummary>;
 }
 
 interface LibraryScreenProps {
@@ -19,6 +26,7 @@ type SortMode = "importedDesc" | "titleAsc" | "modeAsc";
 
 const defaultApi: LibraryApi = {
   listLibraryVideos,
+  deleteLibraryVideo,
 };
 
 export function LibraryScreen({
@@ -37,6 +45,7 @@ export function LibraryScreen({
   const [statusFilter, setStatusFilter] = useState("all");
   const [storageFilter, setStorageFilter] = useState<StorageFilter>("all");
   const [sortMode, setSortMode] = useState<SortMode>("importedDesc");
+  const [deletingVideoId, setDeletingVideoId] = useState<string | null>(null);
 
   useEffect(() => {
     let isCurrent = true;
@@ -84,6 +93,29 @@ export function LibraryScreen({
     () => filterAndSortVideos(videos, statusFilter, storageFilter, sortMode),
     [sortMode, statusFilter, storageFilter, videos],
   );
+
+  async function handleDelete(video: VideoSummary) {
+    const confirmed = window.confirm(
+      isVietnamese
+        ? `Xóa video "${video.title}" khỏi thư viện?`
+        : `Delete "${video.title}" from the library?`,
+    );
+    if (!confirmed) {
+      return;
+    }
+
+    setDeletingVideoId(video.id);
+    setStatus(isVietnamese ? "Đang xóa video" : "Deleting video");
+    try {
+      await api.deleteLibraryVideo(video.id);
+      setVideos((current) => current.filter((entry) => entry.id !== video.id));
+      setStatus(isVietnamese ? "Đã xóa video khỏi thư viện" : "Video deleted from library");
+    } catch (error) {
+      setStatus(tauriErrorMessage(error, isVietnamese ? "Xóa video thất bại" : "Delete failed"));
+    } finally {
+      setDeletingVideoId(null);
+    }
+  }
 
   return (
     <section className="mx-auto flex max-w-6xl flex-col gap-4">
@@ -175,14 +207,18 @@ export function LibraryScreen({
         visibleVideos.length > 0 &&
         (viewMode === "list" ? (
           <VideoList
+            deletingVideoId={deletingVideoId}
             language={language}
+            onDelete={handleDelete}
             onOpenDetail={onOpenDetail}
             onOpenReview={onOpenReview}
             videos={visibleVideos}
           />
         ) : (
           <VideoGrid
+            deletingVideoId={deletingVideoId}
             language={language}
+            onDelete={handleDelete}
             onOpenDetail={onOpenDetail}
             onOpenReview={onOpenReview}
             videos={visibleVideos}
@@ -215,12 +251,16 @@ function filterAndSortVideos(
 }
 
 function VideoList({
+  deletingVideoId,
   language = "english",
+  onDelete,
   onOpenDetail,
   onOpenReview,
   videos,
 }: {
+  deletingVideoId: string | null;
   language?: AppLanguage;
+  onDelete: (video: VideoSummary) => void;
   onOpenDetail?: (videoId: string) => void;
   onOpenReview?: (videoId: string) => void;
   videos: VideoSummary[];
@@ -238,7 +278,7 @@ function VideoList({
       <div className="divide-y divide-stone-200">
         {videos.map((video) => (
           <article
-            className="grid grid-cols-[minmax(0,1.2fr)_120px_120px_180px] gap-3 px-4 py-3"
+            className="grid grid-cols-[minmax(0,1.2fr)_120px_140px_180px] gap-3 px-4 py-3"
             key={video.id}
           >
             <VideoIdentity video={video} />
@@ -249,21 +289,34 @@ function VideoList({
               {formatStatus(video.status, language)}
             </p>
             <div className="flex flex-wrap gap-2">
-              {video.status === "waiting_review" && (
-                <button
-                  className="rounded-md border border-stone-300 px-3 py-1 text-sm font-semibold text-slate-900"
-                  onClick={() => onOpenReview?.(video.id)}
-                  type="button"
-                >
-                  {isVietnamese ? "Review" : "Review"}
-                </button>
-              )}
               <button
-                className="rounded-md border border-stone-300 px-3 py-1 text-sm font-semibold text-slate-900"
-                onClick={() => onOpenDetail?.(video.id)}
+                aria-label={
+                  video.status === "waiting_review"
+                    ? isVietnamese
+                      ? "Mở review video"
+                      : "Open review"
+                    : isVietnamese
+                      ? "Xem chi tiết nội dung"
+                      : "View content details"
+                }
+                className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-stone-300 text-slate-900 transition hover:border-slate-400 hover:bg-stone-50"
+                onClick={() =>
+                  video.status === "waiting_review"
+                    ? onOpenReview?.(video.id)
+                    : onOpenDetail?.(video.id)
+                }
                 type="button"
               >
-                {isVietnamese ? "Chi tiết" : "Detail"}
+                <ViewIcon />
+              </button>
+              <button
+                aria-label={isVietnamese ? "Xóa video" : "Delete video"}
+                className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-red-200 text-red-700 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-60"
+                disabled={deletingVideoId === video.id}
+                onClick={() => onDelete(video)}
+                type="button"
+              >
+                <TrashIcon />
               </button>
             </div>
           </article>
@@ -274,16 +327,22 @@ function VideoList({
 }
 
 function VideoGrid({
+  deletingVideoId,
   language = "english",
+  onDelete,
   onOpenDetail,
   onOpenReview,
   videos,
 }: {
+  deletingVideoId: string | null;
   language?: AppLanguage;
+  onDelete: (video: VideoSummary) => void;
   onOpenDetail?: (videoId: string) => void;
   onOpenReview?: (videoId: string) => void;
   videos: VideoSummary[];
 }) {
+  const isVietnamese = language === "vietnamese";
+
   return (
     <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-label="Video grid">
       {videos.map((video) => (
@@ -301,21 +360,34 @@ function VideoGrid({
             </span>
           </div>
           <div className="mt-3 flex flex-wrap gap-2">
-            {video.status === "waiting_review" && (
-              <button
-                className="rounded-md border border-stone-300 px-3 py-1 text-sm font-semibold text-slate-900"
-                onClick={() => onOpenReview?.(video.id)}
-                type="button"
-              >
-                Review
-              </button>
-            )}
             <button
-              className="rounded-md border border-stone-300 px-3 py-1 text-sm font-semibold text-slate-900"
-              onClick={() => onOpenDetail?.(video.id)}
+              aria-label={
+                video.status === "waiting_review"
+                  ? isVietnamese
+                    ? "Mở review video"
+                    : "Open review"
+                  : isVietnamese
+                    ? "Xem chi tiết nội dung"
+                    : "View content details"
+              }
+              className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-stone-300 text-slate-900 transition hover:border-slate-400 hover:bg-stone-50"
+              onClick={() =>
+                video.status === "waiting_review"
+                  ? onOpenReview?.(video.id)
+                  : onOpenDetail?.(video.id)
+              }
               type="button"
             >
-              Detail
+              <ViewIcon />
+            </button>
+            <button
+              aria-label={isVietnamese ? "Xóa video" : "Delete video"}
+              className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-red-200 text-red-700 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-60"
+              disabled={deletingVideoId === video.id}
+              onClick={() => onDelete(video)}
+              type="button"
+            >
+              <TrashIcon />
             </button>
           </div>
         </article>
@@ -330,6 +402,35 @@ function VideoIdentity({ video }: { video: VideoSummary }) {
       <p className="truncate text-sm font-semibold text-slate-950">{video.title}</p>
       <p className="mt-1 truncate text-xs text-slate-500">{video.sourcePath}</p>
     </div>
+  );
+}
+
+function ViewIcon() {
+  return (
+    <svg aria-hidden="true" className="h-4 w-4" fill="none" viewBox="0 0 24 24">
+      <path
+        d="M2.25 12s3.75-6.75 9.75-6.75S21.75 12 21.75 12 18 18.75 12 18.75 2.25 12 2.25 12Z"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="1.7"
+      />
+      <circle cx="12" cy="12" fill="currentColor" r="3.1" />
+    </svg>
+  );
+}
+
+function TrashIcon() {
+  return (
+    <svg aria-hidden="true" className="h-4 w-4" fill="none" viewBox="0 0 24 24">
+      <path
+        d="M4.5 6.75h15M9.75 3.75h4.5M8.25 6.75v11.25m7.5-11.25v11.25m-9 .75h10.5a1.5 1.5 0 0 0 1.5-1.5V6.75H5.25v10.5a1.5 1.5 0 0 0 1.5 1.5Z"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="1.7"
+      />
+    </svg>
   );
 }
 

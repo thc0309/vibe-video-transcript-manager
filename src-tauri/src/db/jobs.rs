@@ -204,10 +204,13 @@ fn transition_allowed(from: JobStatus, to: JobStatus) -> bool {
             | (JobStatus::Transcribing, JobStatus::Cancelled)
             | (JobStatus::WaitingReview, JobStatus::TranscriptApproved)
             | (JobStatus::WaitingReview, JobStatus::Failed)
+            | (JobStatus::WaitingReview, JobStatus::Cancelled)
             | (JobStatus::TranscriptApproved, JobStatus::Summarizing)
             | (JobStatus::TranscriptApproved, JobStatus::Failed)
+            | (JobStatus::TranscriptApproved, JobStatus::Cancelled)
             | (JobStatus::Summarizing, JobStatus::Completed)
             | (JobStatus::Summarizing, JobStatus::Failed)
+            | (JobStatus::Summarizing, JobStatus::Cancelled)
             | (JobStatus::Failed, JobStatus::Pending)
             | (JobStatus::Cancelled, JobStatus::Pending)
     )
@@ -441,6 +444,39 @@ mod tests {
         assert_eq!(updated.status, JobStatus::Pending);
         assert_eq!(updated.current_step, "Chunking audio");
         assert_eq!(updated.progress_percent, 35);
+
+        std::fs::remove_file(database_path).expect("remove temporary database");
+    }
+
+    #[test]
+    fn active_queue_job_can_be_cancelled_from_processing_states() {
+        let database_path = temp_database_path("queue-cancel-active");
+        seed_video(&database_path);
+        let job = create_processing_job(&database_path, "video_1").expect("create queue job");
+        let extracting = transition_processing_job(
+            &database_path,
+            &job.id,
+            JobStatus::ExtractingAudio,
+            None,
+        )
+        .expect("transition to extracting");
+        let transcribing = transition_processing_job(
+            &database_path,
+            &extracting.id,
+            JobStatus::Transcribing,
+            None,
+        )
+        .expect("transition to transcribing");
+
+        let cancelled = transition_processing_job(
+            &database_path,
+            &transcribing.id,
+            JobStatus::Cancelled,
+            None,
+        )
+        .expect("cancel active job");
+
+        assert_eq!(cancelled.status, JobStatus::Cancelled);
 
         std::fs::remove_file(database_path).expect("remove temporary database");
     }

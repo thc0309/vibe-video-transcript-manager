@@ -1,6 +1,11 @@
 import { useState } from "react";
 
-import { searchLibrary, type AppLanguage, type SearchResult } from "../../lib/tauri";
+import {
+  searchLibrary,
+  tauriErrorMessage,
+  type AppLanguage,
+  type SearchResult,
+} from "../../lib/tauri";
 
 export interface SearchApi {
   searchLibrary: (query: string) => Promise<SearchResult[]>;
@@ -41,7 +46,7 @@ export function SearchScreen({
             : "No results",
       );
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : "Search failed");
+      setStatus(tauriErrorMessage(error, "Search failed"));
     }
   }
 

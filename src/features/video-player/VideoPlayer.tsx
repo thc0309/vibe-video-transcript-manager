@@ -1,3 +1,4 @@
+import { convertFileSrc } from "@tauri-apps/api/core";
 import { useEffect, useRef } from "react";
 
 interface VideoPlayerProps {
@@ -16,17 +17,29 @@ export function VideoPlayer({ sourcePath, seekSeconds = null }: VideoPlayerProps
     videoRef.current.currentTime = seekSeconds;
   }, [seekSeconds]);
 
-  const src = sourcePath ? `file://${sourcePath}` : "";
+  const src = sourcePath
+    ? "__TAURI_INTERNALS__" in window
+      ? convertFileSrc(sourcePath, "asset")
+      : toBrowserFileUrl(sourcePath)
+    : "";
 
   return (
-    <div className="overflow-hidden rounded-md border border-stone-300 bg-black">
+    <div className="aspect-video overflow-hidden rounded-md border border-stone-300 bg-black">
       <video
         aria-label="Video player"
-        className="aspect-video w-full bg-black"
+        className="h-full w-full bg-black"
         controls
         ref={videoRef}
         src={src}
       />
     </div>
   );
+}
+
+function toBrowserFileUrl(sourcePath: string) {
+  if (sourcePath.startsWith("/")) {
+    return `file://${encodeURI(sourcePath)}`;
+  }
+
+  return `file:///${encodeURI(sourcePath.replace(/\\/g, "/"))}`;
 }

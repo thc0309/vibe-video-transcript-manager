@@ -35,6 +35,7 @@ use db::transcripts::{
     transcript_has_saved_review, ReviewedTranscriptSegmentInput, TranscriptSegment,
 };
 use db::videos::{
+    delete_video as delete_database_video,
     discover_video_folder as discover_database_video_folder,
     import_copied_video as insert_copied_video, import_linked_video as insert_linked_video,
     import_video_folder as import_database_video_folder, list_videos as list_database_videos,
@@ -43,10 +44,10 @@ use db::videos::{
     update_video_status as update_database_video_status, FolderDiscovery, FolderImportSummary, VideoRecord,
     FAILED_STATUS, TRANSCRIPT_APPROVED_STATUS, COMPLETED_STATUS, SUMMARIZING_STATUS,
 };
-use export::{export_all, ExportPaths};
+use export::export_bundle;
 use queue::processor::{
-    job_log_path, process_processing_job as run_processing_job, read_job_log, ProcessingConfig,
-    ProcessingTools,
+    job_log_path, process_processing_job as run_processing_job,
+    read_job_log, request_processing_job_cancellation, ProcessingConfig, ProcessingTools,
 };
 use search::search_library as search_database_library;
 use secrets::{ApiKeyStatus, ApiKeyUpdate, FileSecretStore, SecretProvider, SecretStore};
@@ -200,6 +201,13 @@ struct VideoIdInput {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct ExportVideoInput {
+    video_id: String,
+    destination_path: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct SearchInput {
     query: String,
 }
@@ -325,14 +333,18 @@ fn save_app_settings(
 
 #[tauri::command]
 fn load_video_detail(app: tauri::AppHandle, input: VideoIdInput) -> Result<VideoDetail, String> {
+    load_video_detail_by_id(&app, &input.video_id)
+}
+
+fn load_video_detail_by_id(app: &tauri::AppHandle, video_id: &str) -> Result<VideoDetail, String> {
     let database_path = library_database_path(&app)?;
     Ok(VideoDetail {
-        video: load_database_video_by_id(&database_path, &input.video_id)
+        video: load_database_video_by_id(&database_path, video_id)
             .map_err(|error| error.to_string())?,
-        transcript_segments: list_transcript_segments(&database_path, &input.video_id)
+        transcript_segments: list_transcript_segments(&database_path, video_id)
             .map_err(|error| error.to_string())?,
-        summary: load_summary(&database_path, &input.video_id).map_err(|error| error.to_string())?,
-        note: load_video_note(&database_path, &input.video_id).map_err(|error| error.to_string())?,
+        summary: load_summary(&database_path, video_id).map_err(|error| error.to_string())?,
+        note: load_video_note(&database_path, video_id).map_err(|error| error.to_string())?,
     })
 }
 
@@ -372,8 +384,20 @@ fn approve_transcript(app: tauri::AppHandle, input: VideoIdInput) -> Result<Vide
 }
 
 #[tauri::command]
-fn generate_video_summary(
+async fn generate_video_summary(
     app: tauri::AppHandle,
+    input: VideoIdInput,
+) -> Result<VideoDetail, String> {
+    let app_handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        generate_video_summary_blocking(&app_handle, input)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+fn generate_video_summary_blocking(
+    app: &tauri::AppHandle,
     input: VideoIdInput,
 ) -> Result<VideoDetail, String> {
     let settings = load_settings_file(settings_file_path(&app)?).map_err(|error| error.to_string())?;
@@ -403,7 +427,11 @@ fn generate_video_summary(
         &api_key,
         &video.title,
         &transcript,
-    )?;
+    )
+    .map_err(|error| {
+        restore_summary_ready_state(&database_path, &input.video_id);
+        error
+    })?;
 
     save_summary(
         &database_path,
@@ -424,23 +452,35 @@ fn generate_video_summary(
             prompt_version,
         },
     )
-    .map_err(|error| error.to_string())?;
+    .map_err(|error| {
+        restore_summary_ready_state(&database_path, &input.video_id);
+        error.to_string()
+    })?;
     upsert_ai_tags(&database_path, &input.video_id, &summary_output.tags)
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| {
+            restore_summary_ready_state(&database_path, &input.video_id);
+            error.to_string()
+        })?;
     upsert_ai_keywords(&database_path, &input.video_id, &summary_output.keywords)
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| {
+            restore_summary_ready_state(&database_path, &input.video_id);
+            error.to_string()
+        })?;
     let category_id = {
         let connection = db::migrations::create_empty_library_database(&database_path)
             .map_err(|error| error.to_string())?;
         db::categories::find_category_id_by_name(&connection, &summary_output.category)
             .map_err(|error| error.to_string())?
     };
-    set_video_category(&database_path, &input.video_id, category_id).map_err(|error| error.to_string())?;
+    set_video_category(&database_path, &input.video_id, category_id).map_err(|error| {
+        restore_summary_ready_state(&database_path, &input.video_id);
+        error.to_string()
+    })?;
     let _ = transition_job_for_video(&database_path, &input.video_id, JobStatus::Completed);
     update_database_video_status(&database_path, &input.video_id, COMPLETED_STATUS)
         .map_err(|error| error.to_string())?;
 
-    load_video_detail(app, input)
+    load_video_detail_by_id(app, &input.video_id)
 }
 
 #[tauri::command]
@@ -504,9 +544,21 @@ fn set_video_category_command(
 }
 
 #[tauri::command]
-fn export_video_artifacts(app: tauri::AppHandle, input: VideoIdInput) -> Result<ExportPaths, String> {
+async fn export_video_artifacts(
+    app: tauri::AppHandle,
+    input: ExportVideoInput,
+) -> Result<(), String> {
     let library_root = library_root_path(&app)?;
-    export_all(library_root.join("database.sqlite"), &library_root, &input.video_id)
+    tauri::async_runtime::spawn_blocking(move || {
+        export_bundle(
+            library_root.join("database.sqlite"),
+            &library_root,
+            &input.video_id,
+            PathBuf::from(input.destination_path),
+        )
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -585,6 +637,37 @@ fn list_library_videos(app: tauri::AppHandle) -> Result<Vec<VideoRecord>, String
 }
 
 #[tauri::command]
+fn delete_library_video(app: tauri::AppHandle, input: VideoIdInput) -> Result<VideoRecord, String> {
+    let database_path = library_database_path(&app)?;
+    let library_root = library_root_path(&app)?;
+    let jobs = list_database_processing_jobs(&database_path).map_err(|error| error.to_string())?;
+    for job in jobs
+        .iter()
+        .filter(|job| job.video_id == input.video_id)
+        .filter(|job| !matches!(job.status, JobStatus::Completed | JobStatus::Failed | JobStatus::Cancelled))
+    {
+        request_processing_job_cancellation(&job.id);
+        let _ = transition_database_processing_job(&database_path, &job.id, JobStatus::Cancelled, None);
+    }
+    let deleted = delete_database_video(&database_path, &input.video_id)
+        .map_err(|error| error.to_string())?;
+
+    let video_folder = library_root.join("videos").join(&input.video_id);
+    if video_folder.exists() {
+        fs::remove_dir_all(&video_folder).map_err(|error| error.to_string())?;
+    }
+
+    for job in jobs.into_iter().filter(|job| job.video_id == input.video_id) {
+        let log_path = job_log_path(&library_root, &job.id);
+        if log_path.exists() {
+            fs::remove_file(log_path).map_err(|error| error.to_string())?;
+        }
+    }
+
+    Ok(deleted)
+}
+
+#[tauri::command]
 fn list_processing_jobs(app: tauri::AppHandle) -> Result<Vec<ProcessingJob>, String> {
     list_database_processing_jobs(library_database_path(&app)?).map_err(|error| error.to_string())
 }
@@ -599,7 +682,7 @@ fn enqueue_processing_job(
 }
 
 #[tauri::command]
-fn process_processing_job(
+async fn process_processing_job(
     app: tauri::AppHandle,
     input: ProcessProcessingInput,
 ) -> Result<ProcessingJob, String> {
@@ -626,9 +709,14 @@ fn process_processing_job(
         chunk_overlap_seconds: settings.chunk_overlap_seconds,
         cleanup_temp_files: settings.cleanup_temp_files,
     };
+    let job_id = input.job_id;
 
-    run_processing_job(&database_path, &library_root, &input.job_id, &tools, config)
-        .map_err(|error| error.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        run_processing_job(&database_path, &library_root, &job_id, &tools, config)
+            .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -654,16 +742,24 @@ fn transition_processing_job(
 }
 
 fn secrets_file_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    app.path()
-        .app_config_dir()
-        .map(|config_dir| config_dir.join("secrets.json"))
-        .map_err(|error| error.to_string())
+    Ok(app_config_root_path(app)?.join("secrets.json"))
 }
 
 fn settings_file_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    app.path()
-        .app_config_dir()
-        .map(|config_dir| config_dir.join("settings.json"))
+    Ok(app_config_root_path(app)?.join("settings.json"))
+}
+
+fn app_config_root_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    if let Ok(path) = app.path().app_config_dir() {
+        return Ok(path);
+    }
+
+    if let Ok(path) = app.path().app_data_dir() {
+        return Ok(path);
+    }
+
+    std::env::current_dir()
+        .map(|path| path.join(".tauri-local-state"))
         .map_err(|error| error.to_string())
 }
 
@@ -842,7 +938,8 @@ fn normalize_optional_path(path: Option<String>) -> Option<PathBuf> {
 
 fn save_api_key_inputs(app: &tauri::AppHandle, input: Option<ApiKeyInput>) -> ApiKeyStatus {
     let mut store = FileSecretStore::from_path(
-        secrets_file_path(app).unwrap_or_else(|_| PathBuf::from("secrets.json")),
+        secrets_file_path(app)
+            .unwrap_or_else(|_| std::env::current_dir().unwrap_or_default().join("secrets.json")),
     );
 
     if let Some(input) = input {
@@ -895,6 +992,11 @@ fn transition_job_for_video(
     Ok(())
 }
 
+fn restore_summary_ready_state(database_path: &Path, video_id: &str) {
+    let _ = transition_job_for_video(database_path, video_id, JobStatus::TranscriptApproved);
+    let _ = update_database_video_status(database_path, video_id, TRANSCRIPT_APPROVED_STATUS);
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -910,6 +1012,7 @@ pub fn run() {
             import_video_folder,
             update_video_metadata,
             list_library_videos,
+            delete_library_video,
             list_processing_jobs,
             enqueue_processing_job,
             process_processing_job,

@@ -282,6 +282,22 @@ pub fn update_video_status(
     get_video_by_id(&connection, video_id)?.ok_or(rusqlite::Error::QueryReturnedNoRows.into())
 }
 
+pub fn delete_video(
+    database_path: impl AsRef<Path>,
+    video_id: &str,
+) -> VideoImportResult<VideoRecord> {
+    let connection = create_empty_library_database(database_path)?;
+    let record =
+        get_video_by_id(&connection, video_id)?.ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+    let deleted_rows = connection.execute("DELETE FROM videos WHERE id = ?1", params![video_id])?;
+
+    if deleted_rows == 0 {
+        return Err(rusqlite::Error::QueryReturnedNoRows.into());
+    }
+
+    Ok(record)
+}
+
 pub fn discover_video_folder(folder_path: impl AsRef<Path>) -> VideoImportResult<FolderDiscovery> {
     let folder_path = folder_path.as_ref();
 
@@ -732,6 +748,22 @@ mod tests {
                 .status,
             TRANSCRIBING_STATUS
         );
+
+        fs::remove_file(database_path).expect("remove temporary database");
+        fs::remove_file(video_path).expect("remove temporary video");
+    }
+
+    #[test]
+    fn delete_video_removes_record_from_library() {
+        let database_path = unique_temp_path("delete-library", "sqlite");
+        let video_path = unique_temp_path("delete-video", "mp4");
+        fs::write(&video_path, b"fake video bytes").expect("write sample video");
+        let record = import_linked_video(&database_path, &video_path).expect("import video");
+
+        let deleted = delete_video(&database_path, &record.id).expect("delete video");
+
+        assert_eq!(deleted.id, record.id);
+        assert!(list_videos(&database_path).expect("list videos").is_empty());
 
         fs::remove_file(database_path).expect("remove temporary database");
         fs::remove_file(video_path).expect("remove temporary video");

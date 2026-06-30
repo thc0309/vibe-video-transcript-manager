@@ -24,7 +24,7 @@ pub fn summarize(
         }],
         "generationConfig": {
             "responseMimeType": "application/json",
-            "responseSchema": output_schema_json()
+            "responseJsonSchema": output_schema_json()
         }
     });
 

@@ -235,7 +235,7 @@ export function QueueScreen({
               )}
 
               {jobLogs[job.id] && (
-                <pre className="mt-3 max-h-72 overflow-auto rounded-md bg-slate-950 p-3 text-xs leading-5 text-slate-100">
+                <pre className="mt-3 max-h-72 min-w-0 w-full overflow-auto whitespace-pre-wrap break-all rounded-md bg-slate-950 p-3 text-xs leading-5 text-slate-100">
                   {jobLogs[job.id]}
                 </pre>
               )}

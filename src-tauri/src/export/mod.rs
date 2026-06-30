@@ -1,5 +1,5 @@
-use std::fs;
-use std::io::Write;
+use std::fs::{self, File};
+use std::io::{self, Write};
 use std::path::Path;
 
 use serde::Serialize;
@@ -77,6 +77,33 @@ pub fn export_all(
         srt_path: generated_srt.display().to_string(),
         vtt_path: generated_vtt.display().to_string(),
     })
+}
+
+pub fn export_bundle(
+    database_path: impl AsRef<Path>,
+    library_root: impl AsRef<Path>,
+    video_id: &str,
+    destination_path: impl AsRef<Path>,
+) -> Result<(), String> {
+    let paths = export_all(database_path, library_root, video_id)?;
+    let destination_path = destination_path.as_ref();
+
+    if let Some(parent) = destination_path.parent() {
+        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    }
+
+    let file = File::create(destination_path).map_err(|error| error.to_string())?;
+    let mut zip = zip::ZipWriter::new(file);
+    let options = SimpleFileOptions::default();
+
+    add_file_to_zip(&mut zip, Path::new(&paths.markdown_path), "export.md", options)?;
+    add_file_to_zip(&mut zip, Path::new(&paths.json_path), "export.json", options)?;
+    add_file_to_zip(&mut zip, Path::new(&paths.docx_path), "export.docx", options)?;
+    add_file_to_zip(&mut zip, Path::new(&paths.srt_path), "subtitle.srt", options)?;
+    add_file_to_zip(&mut zip, Path::new(&paths.vtt_path), "subtitle.vtt", options)?;
+
+    zip.finish().map_err(|error| error.to_string())?;
+    Ok(())
 }
 
 fn build_markdown(
@@ -245,5 +272,18 @@ fn write_docx(path: &Path, title: &str, body: &str) -> Result<(), String> {
     .map_err(|error| error.to_string())?;
 
     zip.finish().map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+fn add_file_to_zip(
+    zip: &mut zip::ZipWriter<File>,
+    source_path: &Path,
+    entry_name: &str,
+    options: SimpleFileOptions,
+) -> Result<(), String> {
+    let mut source = File::open(source_path).map_err(|error| error.to_string())?;
+    zip.start_file(entry_name, options)
+        .map_err(|error| error.to_string())?;
+    io::copy(&mut source, zip).map_err(|error| error.to_string())?;
     Ok(())
 }

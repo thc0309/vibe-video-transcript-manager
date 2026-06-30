@@ -42,6 +42,7 @@ const videos: VideoSummary[] = [
 
 function createApi(records: VideoSummary[] = videos): LibraryApi {
   return {
+    deleteLibraryVideo: vi.fn().mockResolvedValue(records[0]),
     listLibraryVideos: vi.fn().mockResolvedValue(records),
   };
 }
@@ -86,9 +87,35 @@ describe("LibraryScreen", () => {
     expect(screen.getByLabelText("Video grid")).toBeInTheDocument();
   });
 
+  it("renders icon actions and deletes a video after confirmation", async () => {
+    const deleteLibraryVideo = vi.fn().mockResolvedValue(videos[0]);
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+    render(
+      <LibraryScreen
+        api={{
+          listLibraryVideos: vi.fn().mockResolvedValue(videos),
+          deleteLibraryVideo,
+        }}
+      />,
+    );
+
+    expect(await screen.findByText("Library loaded")).toBeInTheDocument();
+    const alphaRow = screen.getByText("alpha").closest("article");
+    expect(alphaRow).not.toBeNull();
+    fireEvent.click(alphaRow!.querySelector('[aria-label="Delete video"]') as HTMLButtonElement);
+
+    expect(confirmSpy).toHaveBeenCalled();
+    expect(deleteLibraryVideo).toHaveBeenCalledWith("video_1");
+    expect(await screen.findByText("Video deleted from library")).toBeInTheDocument();
+    expect(screen.queryByText("alpha")).not.toBeInTheDocument();
+
+    confirmSpy.mockRestore();
+  });
+
   it("shows empty and failed states", async () => {
     const emptyApi = createApi([]);
     const failedApi: LibraryApi = {
+      deleteLibraryVideo: vi.fn().mockResolvedValue(videos[0]),
       listLibraryVideos: vi.fn().mockRejectedValue(new Error("boom")),
     };
     const { rerender } = render(<LibraryScreen api={emptyApi} />);

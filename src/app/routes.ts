@@ -7,7 +7,6 @@ export type AppRouteId =
   | "library"
   | "search"
   | "categories"
-  | "review"
   | "detail"
   | "settings";
 
@@ -117,33 +116,18 @@ export const appRoutes: AppRoute[] = [
     ],
   },
   {
-    id: "review",
-    label: "Transcript Review",
-    section: "Workflows",
-    eyebrow: "Quality gate",
-    title: "Transcript Review",
-    description:
-      "Review timestamped draft transcript segments, save corrections, and approve transcript text before AI summary.",
-    primaryAction: "Open review",
-    metrics: [
-      { label: "Drafts", value: "0" },
-      { label: "Approved", value: "0" },
-      { label: "Cloud eligible", value: "0" },
-    ],
-  },
-  {
     id: "detail",
-    label: "Video Detail",
+    label: "Content Detail",
     section: "Library",
-    eyebrow: "Record",
-    title: "Video Detail",
+    eyebrow: "Detail",
+    title: "Content Detail",
     description:
-      "Inspect player, metadata, category, tags, summaries, chapters, keywords, transcript, notes, and export actions.",
-    primaryAction: "Open record",
+      "Review transcript, inspect video, edit notes, generate summaries, and export from one unified detail view.",
+    primaryAction: "Open detail",
     metrics: [
       { label: "Summary", value: "None" },
       { label: "Notes", value: "0" },
-      { label: "Exports", value: "0" },
+      { label: "Review", value: "Ready" },
     ],
   },
   {
@@ -239,28 +223,18 @@ const vietnameseRoutes: Record<AppRouteId, Partial<AppRoute>> = {
       "Quản lý category mặc định, merge tags, duyệt video liên quan và giữ metadata nhất quán.",
     primaryAction: "Quản lý taxonomy",
   },
-  review: {
-    label: "Review Transcript",
-    section: "Workflows",
-    eyebrow: "Cổng chất lượng",
-    title: "Review Transcript",
-    description:
-      "Review các đoạn transcript draft theo timestamp, lưu chỉnh sửa và approve trước khi AI summary.",
-    primaryAction: "Mở review",
-    metrics: [
-      { label: "Drafts", value: "0" },
-      { label: "Đã duyệt", value: "0" },
-      { label: "Đủ điều kiện cloud", value: "0" },
-    ],
-  },
   detail: {
-    label: "Chi tiết video",
-    section: "Library",
-    eyebrow: "Bản ghi",
-    title: "Chi tiết video",
+    label: "Chi tiết nội dung",
+    eyebrow: "Chi tiết",
+    title: "Chi tiết nội dung",
     description:
-      "Xem player, metadata, category, tags, summaries, chapters, keywords, transcript, notes và export.",
-    primaryAction: "Mở bản ghi",
+      "Xem transcript, video, ghi chú, summary và export từ một màn hình chi tiết tập trung.",
+    primaryAction: "Mở chi tiết",
+    metrics: [
+      { label: "Summary", value: "Chưa có" },
+      { label: "Notes", value: "0" },
+      { label: "Review", value: "Sẵn sàng" },
+    ],
   },
   settings: {
     label: "Cài đặt",

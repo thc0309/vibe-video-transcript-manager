@@ -22,8 +22,6 @@ describe("App", () => {
     ["Library", "Library"],
     ["Search", "Search"],
     ["Categories/Tags", "Categories & Tags"],
-    ["Transcript Review", "Transcript Review"],
-    ["Video Detail", "Video Detail"],
     ["Settings", "Settings"],
   ])("navigates to %s", (navLabel, heading) => {
     render(<App />);

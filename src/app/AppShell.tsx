@@ -10,7 +10,6 @@ import { PlaceholderScreen } from "../features/placeholders/PlaceholderScreen";
 import { QueueScreen } from "../features/queue/QueueScreen";
 import { SearchScreen } from "../features/search/SearchScreen";
 import { SettingsScreen } from "../features/settings/SettingsScreen";
-import { TranscriptReviewScreen } from "../features/transcript-review/TranscriptReviewScreen";
 import { VideoDetailScreen } from "../features/video-detail/VideoDetailScreen";
 import { loadAppSettings, type AppLanguage } from "../lib/tauri";
 import { type AppRouteId, getRouteById } from "./routes";
@@ -48,12 +47,6 @@ export function AppShell() {
     setActiveRouteId("detail");
   }
 
-  function openReview(videoId: string, timestampSeconds?: number | null) {
-    setSelectedVideoId(videoId);
-    setPlayerTimestamp(timestampSeconds ?? null);
-    setActiveRouteId("review");
-  }
-
   return (
     <div className="min-h-screen bg-stone-100 text-slate-950">
       <div className="grid min-h-screen grid-cols-1 lg:grid-cols-[272px_minmax(0,1fr)]">
@@ -77,7 +70,7 @@ export function AppShell() {
               <LibraryScreen
                 language={language}
                 onOpenDetail={openDetail}
-                onOpenReview={openReview}
+                onOpenReview={openDetail}
               />
             )}
             {activeRouteId === "queue" && <QueueScreen language={language} />}
@@ -90,15 +83,6 @@ export function AppShell() {
               />
             )}
             {activeRouteId === "categories" && <CategoriesScreen language={language} />}
-            {activeRouteId === "review" && (
-              <TranscriptReviewScreen
-                initialSeekSeconds={playerTimestamp}
-                key={selectedVideoId ?? "review-empty"}
-                language={language}
-                onOpenDetail={openDetail}
-                videoId={selectedVideoId}
-              />
-            )}
             {activeRouteId === "detail" && (
               <VideoDetailScreen
                 initialSeekSeconds={playerTimestamp}
@@ -113,9 +97,16 @@ export function AppShell() {
                 onLanguageChange={setLanguage}
               />
             )}
-            {!["dashboard", "import", "library", "queue", "settings", "search", "categories", "review", "detail"].includes(
-              activeRouteId,
-            ) && <PlaceholderScreen route={activeRoute} />}
+            {![
+              "dashboard",
+              "import",
+              "library",
+              "queue",
+              "settings",
+              "search",
+              "categories",
+              "detail",
+            ].includes(activeRouteId) && <PlaceholderScreen route={activeRoute} />}
           </main>
         </div>
       </div>

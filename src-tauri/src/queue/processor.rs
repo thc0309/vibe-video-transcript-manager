@@ -2,6 +2,8 @@ use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::collections::HashSet;
 
 use crate::db::jobs::{
     load_processing_job, transition_processing_job, update_processing_job_step, JobStatus,
@@ -43,6 +45,7 @@ pub struct ProcessingArtifacts {
 pub enum ProcessingError {
     Queue(String),
     Video(String),
+    Cancelled(String),
     ToolValidation(String),
     Io(std::io::Error),
     Ffmpeg(String),
@@ -57,6 +60,7 @@ impl fmt::Display for ProcessingError {
         match self {
             Self::Queue(message) => write!(formatter, "queue processing failed: {message}"),
             Self::Video(message) => write!(formatter, "video processing failed: {message}"),
+            Self::Cancelled(message) => write!(formatter, "processing cancelled: {message}"),
             Self::ToolValidation(message) => {
                 write!(formatter, "processing tools are not ready: {message}")
             }
@@ -82,6 +86,33 @@ impl From<std::io::Error> for ProcessingError {
 
 pub type ProcessingResult<T> = Result<T, ProcessingError>;
 
+static CANCELLED_JOB_IDS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+
+fn cancelled_job_ids() -> &'static Mutex<HashSet<String>> {
+    CANCELLED_JOB_IDS.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+pub fn request_processing_job_cancellation(job_id: &str) {
+    let mut cancelled = cancelled_job_ids()
+        .lock()
+        .expect("processing cancellation mutex poisoned");
+    cancelled.insert(job_id.to_string());
+}
+
+fn clear_processing_job_cancellation(job_id: &str) {
+    let mut cancelled = cancelled_job_ids()
+        .lock()
+        .expect("processing cancellation mutex poisoned");
+    cancelled.remove(job_id);
+}
+
+fn cancellation_requested(job_id: &str) -> bool {
+    let cancelled = cancelled_job_ids()
+        .lock()
+        .expect("processing cancellation mutex poisoned");
+    cancelled.contains(job_id)
+}
+
 pub fn process_processing_job(
     database_path: impl AsRef<Path>,
     library_root: impl AsRef<Path>,
@@ -92,6 +123,7 @@ pub fn process_processing_job(
     let database_path = database_path.as_ref();
     let library_root = library_root.as_ref();
     let log_path = job_log_path(library_root, job_id);
+    clear_processing_job_cancellation(job_id);
     reset_log(&log_path)?;
 
     let result = run_processing_job(
@@ -104,10 +136,35 @@ pub fn process_processing_job(
     );
 
     match result {
-        Ok(job) => Ok(job),
+        Ok(job) => {
+            clear_processing_job_cancellation(job_id);
+            Ok(job)
+        }
+        Err(ProcessingError::Cancelled(message)) => {
+            let _ = append_log(&log_path, &format!("CANCELLED: {message}"));
+            clear_processing_job_cancellation(job_id);
+
+            if let Ok(job) = load_processing_job(database_path, job_id) {
+                let _ = transition_processing_job(
+                    database_path,
+                    job_id,
+                    JobStatus::Cancelled,
+                    None,
+                );
+                return Ok(ProcessingJob {
+                    status: JobStatus::Cancelled,
+                    current_step: "Cancelled".to_string(),
+                    progress_percent: 0,
+                    ..job
+                });
+            }
+
+            Err(ProcessingError::Cancelled(message))
+        }
         Err(error) => {
             let message = error.to_string();
             let _ = append_log(&log_path, &format!("FAILED: {message}"));
+            clear_processing_job_cancellation(job_id);
 
             if let Ok(job) = load_processing_job(database_path, job_id) {
                 let _ = update_video_status(database_path, &job.video_id, FAILED_STATUS);
@@ -141,6 +198,24 @@ pub fn job_log_path(library_root: impl AsRef<Path>, job_id: &str) -> PathBuf {
         .join(format!("{job_id}.log"))
 }
 
+fn guard_cancellation(database_path: &Path, job_id: &str) -> ProcessingResult<()> {
+    if cancellation_requested(job_id) {
+        return Err(ProcessingError::Cancelled(format!(
+            "job {job_id} cancellation requested",
+        )));
+    }
+
+    match load_processing_job(database_path, job_id) {
+        Ok(job) if job.status == JobStatus::Cancelled => Err(ProcessingError::Cancelled(
+            format!("job {job_id} marked as cancelled"),
+        )),
+        Ok(_) => Ok(()),
+        Err(_) => Err(ProcessingError::Cancelled(format!(
+            "job {job_id} no longer exists",
+        ))),
+    }
+}
+
 fn run_processing_job(
     database_path: &Path,
     library_root: &Path,
@@ -150,6 +225,7 @@ fn run_processing_job(
     log_path: &Path,
 ) -> ProcessingResult<ProcessingJob> {
     validate_tools(tools)?;
+    guard_cancellation(database_path, job_id)?;
 
     let job = load_processing_job(database_path, job_id)
         .map_err(|error| ProcessingError::Queue(error.to_string()))?;
@@ -187,6 +263,7 @@ fn run_processing_job(
         log_path,
         &format!("Artifact folder: {}", artifact_dir.display()),
     )?;
+    guard_cancellation(database_path, job_id)?;
 
     transition_processing_job(database_path, job_id, JobStatus::ExtractingAudio, None)
         .map_err(|error| ProcessingError::Queue(error.to_string()))?;
@@ -197,6 +274,7 @@ fn run_processing_job(
     let ffmpeg_output = extract_normalized_wav(&tools.ffmpeg_path, &input_path, &audio_path)
         .map_err(|error| ProcessingError::Ffmpeg(error.to_string()))?;
     append_output(log_path, "FFmpeg", &ffmpeg_output)?;
+    guard_cancellation(database_path, job_id)?;
 
     update_processing_job_step(database_path, job_id, "Chunking audio", 35)
         .map_err(|error| ProcessingError::Queue(error.to_string()))?;
@@ -213,6 +291,7 @@ fn run_processing_job(
         log_path,
         &format!("Created {} audio chunk(s)", chunks.len()),
     )?;
+    guard_cancellation(database_path, job_id)?;
 
     transition_processing_job(database_path, job_id, JobStatus::Transcribing, None)
         .map_err(|error| ProcessingError::Queue(error.to_string()))?;
@@ -241,8 +320,10 @@ fn run_processing_job(
             subtitle_files.vtt_path.display()
         ),
     )?;
+    guard_cancellation(database_path, job_id)?;
 
     cleanup_after_processing(config, &chunks_dir, log_path)?;
+    guard_cancellation(database_path, job_id)?;
     update_video_status(database_path, &job.video_id, TRANSCRIPT_DRAFT_STATUS)
         .map_err(|error| ProcessingError::Video(error.to_string()))?;
 
@@ -288,6 +369,7 @@ fn transcribe_chunks(
     let mut segments = Vec::new();
 
     for (chunk_position, chunk) in chunks.iter().enumerate() {
+        guard_cancellation(database_path, job_id)?;
         let current_step = format!(
             "Transcribing chunk {} of {}",
             chunk_position + 1,
@@ -302,6 +384,7 @@ fn transcribe_chunks(
             transcribe_audio(&tools.whisper_cpp_path, &tools.model_path, &chunk.path)
                 .map_err(|error| ProcessingError::Whisper(error.to_string()))?;
         append_output(log_path, "whisper.cpp", &output)?;
+        guard_cancellation(database_path, job_id)?;
 
         for segment in adjust_segments_for_chunk(chunk, &chunk_segments) {
             segments.push(NewTranscriptSegment {
@@ -468,5 +551,14 @@ mod tests {
             .contains("Temp cleanup completed"));
 
         fs::remove_dir_all(dir).expect("remove temp dir");
+    }
+
+    #[test]
+    fn cancellation_registry_marks_and_clears_jobs() {
+        request_processing_job_cancellation("job_123");
+        assert!(cancellation_requested("job_123"));
+
+        clear_processing_job_cancellation("job_123");
+        assert!(!cancellation_requested("job_123"));
     }
 }

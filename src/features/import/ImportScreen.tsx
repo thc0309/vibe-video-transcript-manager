@@ -59,24 +59,44 @@ export function ImportScreen({
   const isVietnamese = language === "vietnamese";
   const [selectedPath, setSelectedPath] = useState("");
   const [storageMode, setStorageMode] = useState<ImportStorageMode>("linked");
-  const [importedVideo, setImportedVideo] = useState<VideoSummary | null>(null);
+  const [importedVideos, setImportedVideos] = useState<VideoSummary[]>([]);
+  const [selectedVideoId, setSelectedVideoId] = useState<string | null>(null);
   const [folderDiscovery, setFolderDiscovery] = useState<FolderDiscovery | null>(null);
   const [folderSummary, setFolderSummary] = useState<FolderImportSummary | null>(null);
   const [metadataTitle, setMetadataTitle] = useState("");
   const [metadataDescription, setMetadataDescription] = useState("");
   const [metadataTags, setMetadataTags] = useState("");
-  const [queuedJob, setQueuedJob] = useState<ProcessingJob | null>(null);
+  const [queuedJobs, setQueuedJobs] = useState<Record<string, ProcessingJob>>({});
   const [status, setStatus] = useState(
     isVietnamese ? "Chưa chọn video" : "No video selected",
   );
   const [isBusy, setIsBusy] = useState(false);
 
+  const importedVideo =
+    importedVideos.find((video) => video.id === selectedVideoId) ?? null;
+  const queuedJob = importedVideo ? queuedJobs[importedVideo.id] ?? null : null;
+
   function applyImportedVideo(video: VideoSummary | null) {
-    setImportedVideo(video);
+    setSelectedVideoId(video?.id ?? null);
     setMetadataTitle(video?.title ?? "");
     setMetadataDescription(video?.description ?? "");
     setMetadataTags(video?.tags.join(", ") ?? "");
-    setQueuedJob(null);
+  }
+
+  function replaceImportedVideo(updatedVideo: VideoSummary) {
+    setImportedVideos((current) =>
+      current.map((video) => (video.id === updatedVideo.id ? updatedVideo : video)),
+    );
+    setFolderSummary((current) =>
+      current
+        ? {
+            ...current,
+            imported: current.imported.map((video) =>
+              video.id === updatedVideo.id ? updatedVideo : video,
+            ),
+          }
+        : current,
+    );
   }
 
   async function handleChooseVideo() {
@@ -111,6 +131,10 @@ export function ImportScreen({
       );
 
       const video = await api.importVideo(path, storageMode);
+      setImportedVideos([video]);
+      setFolderSummary(null);
+      setFolderDiscovery(null);
+      setQueuedJobs({});
       applyImportedVideo(video);
       setStatus(isVietnamese ? "Đã import video" : "Video imported");
     } catch (error) {
@@ -141,6 +165,8 @@ export function ImportScreen({
 
       const summary = await api.importVideoFolder(path, storageMode);
       setFolderSummary(summary);
+      setImportedVideos(summary.imported);
+      setQueuedJobs({});
       applyImportedVideo(summary.imported[0] ?? null);
       setStatus(isVietnamese ? "Đã import folder" : "Folder imported");
     } catch (error) {
@@ -166,6 +192,7 @@ export function ImportScreen({
         tags: parseTags(metadataTags),
       });
 
+      replaceImportedVideo(updatedVideo);
       applyImportedVideo(updatedVideo);
       setStatus(isVietnamese ? "Đã lưu thông tin" : "Details saved");
     } catch (error) {
@@ -185,14 +212,47 @@ export function ImportScreen({
 
     try {
       const job = await api.enqueueProcessingJob(importedVideo.id);
-      setQueuedJob(job);
+      setQueuedJobs((current) => ({ ...current, [importedVideo.id]: job }));
       setStatus(isVietnamese ? "Đang xử lý job" : "Processing job");
       const processedJob = await api.processProcessingJob(job.id);
 
-      setQueuedJob(processedJob);
+      setQueuedJobs((current) => ({ ...current, [importedVideo.id]: processedJob }));
       setStatus(isVietnamese ? "Xử lý hoàn tất" : "Processing complete");
     } catch (error) {
       setStatus(errorMessage(error, isVietnamese ? "Xử lý lỗi" : "Processing failed"));
+    } finally {
+      setIsBusy(false);
+    }
+  }
+
+  async function handleStartProcessingAll() {
+    if (importedVideos.length === 0) {
+      return;
+    }
+
+    setIsBusy(true);
+    setStatus(
+      isVietnamese ? "Đang xử lý tất cả video đã import" : "Processing all imported videos",
+    );
+
+    try {
+      const nextJobs: Record<string, ProcessingJob> = {};
+
+      for (const video of importedVideos) {
+        const job = await api.enqueueProcessingJob(video.id);
+        nextJobs[video.id] = job;
+        setQueuedJobs((current) => ({ ...current, [video.id]: job }));
+
+        const processedJob = await api.processProcessingJob(job.id);
+        nextJobs[video.id] = processedJob;
+        setQueuedJobs((current) => ({ ...current, [video.id]: processedJob }));
+      }
+
+      setStatus(isVietnamese ? "Đã xử lý tất cả video" : "All imported videos processed");
+    } catch (error) {
+      setStatus(
+        errorMessage(error, isVietnamese ? "Xử lý hàng loạt lỗi" : "Batch processing failed"),
+      );
     } finally {
       setIsBusy(false);
     }
@@ -257,6 +317,9 @@ export function ImportScreen({
 
           {importedVideo && (
             <div className="mt-4 flex flex-col gap-3">
+              <p className="text-sm font-semibold text-slate-700">
+                {isVietnamese ? "Đang chỉnh" : "Editing"}: {importedVideo.title}
+              </p>
               <div className="grid gap-3 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
                 <TextField
                   id="video-title"
@@ -295,6 +358,16 @@ export function ImportScreen({
                   )}
                 </div>
                 <div className="flex flex-wrap gap-2">
+                  {importedVideos.length > 1 && (
+                    <button
+                      className="h-10 shrink-0 rounded-md border border-emerald-300 bg-emerald-50 px-4 text-sm font-semibold text-emerald-800 shadow-sm transition hover:bg-emerald-100 disabled:cursor-not-allowed disabled:border-stone-300 disabled:bg-stone-100 disabled:text-slate-500"
+                      disabled={isBusy}
+                      onClick={handleStartProcessingAll}
+                      type="button"
+                    >
+                      {isVietnamese ? "Xử lý tất cả" : "Process all"}
+                    </button>
+                  )}
                   <button
                     className="h-10 shrink-0 rounded-md border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-900 shadow-sm transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:text-slate-500"
                     disabled={isBusy || Boolean(queuedJob)}
@@ -337,7 +410,7 @@ export function ImportScreen({
                 {folderSummary.imported.map((video) => (
                   <ImportMetric
                     key={video.id}
-                    label={formatMode(video.storageMode)}
+                    label={`${formatMode(video.storageMode)} · ${formatStatus(video.status, language)}`}
                     value={video.title}
                   />
                 ))}
@@ -355,11 +428,52 @@ export function ImportScreen({
 
         <aside className="rounded-md border border-stone-300 bg-white p-4 shadow-sm">
           <p className="text-sm font-semibold text-slate-950">
-            {isVietnamese ? "Trạng thái" : "Status"}
+            {isVietnamese ? "Danh sách nội dung" : "Content list"}
           </p>
-          <p className="mt-2 text-sm text-slate-700" role="status">
+          <p className="mt-1 text-xs text-slate-600">
+            {isVietnamese
+              ? "Nơi chứa tất cả nội dung import. Chọn một mục để chỉnh sửa ở khung bên trái."
+              : "Contains all imported items. Select one to edit in the left panel."}
+          </p>
+          <p className="mt-3 text-sm text-slate-700" role="status">
             {status}
           </p>
+          <div className="mt-4 grid gap-2">
+            {importedVideos.length === 0 ? (
+              <div className="rounded-md border border-dashed border-stone-300 bg-stone-50 px-3 py-4 text-sm text-slate-600">
+                {isVietnamese ? "Chưa có nội dung nào được import" : "No imported items yet"}
+              </div>
+            ) : (
+              importedVideos.map((video) => {
+                const isSelected = video.id === importedVideo?.id;
+                const videoJob = queuedJobs[video.id];
+
+                return (
+                  <button
+                    key={video.id}
+                    className={`rounded-md border px-3 py-3 text-left transition ${
+                      isSelected
+                        ? "border-emerald-500 bg-emerald-50"
+                        : "border-stone-200 bg-stone-50 hover:border-stone-300 hover:bg-white"
+                    }`}
+                    onClick={() => applyImportedVideo(video)}
+                    type="button"
+                  >
+                    <p className="text-sm font-semibold text-slate-950">{video.title}</p>
+                    <p className="mt-1 text-xs text-slate-600">
+                      {formatMode(video.storageMode)} · {formatStatus(video.status, language)}
+                    </p>
+                    {videoJob && (
+                      <p className="mt-1 text-xs font-semibold text-emerald-700">
+                        {isVietnamese ? "Hàng đợi" : "Queue"}:{" "}
+                        {formatStatus(videoJob.status, language)}
+                      </p>
+                    )}
+                  </button>
+                );
+              })
+            )}
+          </div>
         </aside>
       </div>
     </section>

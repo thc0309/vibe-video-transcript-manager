@@ -9,6 +9,7 @@ import {
   type AppSettingsInput,
   type AppSettingsSummary,
   type AppLanguage,
+  type ApiKeyStatusSummary,
   type DefaultProvider,
   type LibraryFolderSummary,
   type LibrarySettingsSummary,
@@ -89,6 +90,10 @@ export function SettingsScreen({
   const [chunkOverlapSeconds, setChunkOverlapSeconds] = useState(10);
   const [openaiKey, setOpenaiKey] = useState("");
   const [geminiKey, setGeminiKey] = useState("");
+  const [apiKeyStatus, setApiKeyStatus] = useState<ApiKeyStatusSummary>({
+    openaiConfigured: false,
+    geminiConfigured: false,
+  });
   const [validationErrors, setValidationErrors] = useState<string[]>([]);
   const [status, setStatus] = useState(
     isVietnamese ? "Chưa chọn thư mục thư viện" : "No library folder selected",
@@ -110,6 +115,7 @@ export function SettingsScreen({
     setCleanupTempFiles(settings.cleanupTempFiles);
     setChunkLengthSeconds(settings.chunkLengthSeconds);
     setChunkOverlapSeconds(settings.chunkOverlapSeconds);
+    setApiKeyStatus(settings.apiKeys);
     setValidationErrors(settings.validation.errors);
   }
 
@@ -437,6 +443,26 @@ function markDownloadPending(label: string) {
                 onChange={setGeminiKey}
                 value={geminiKey}
               />
+            </div>
+            <div className="mt-3 flex flex-wrap gap-2 text-sm">
+              <span
+                className={`rounded-md px-2.5 py-1 font-semibold ${
+                  apiKeyStatus.openaiConfigured
+                    ? "bg-emerald-100 text-emerald-800"
+                    : "bg-stone-100 text-stone-600"
+                }`}
+              >
+                OpenAI {apiKeyStatus.openaiConfigured ? "configured" : "not configured"}
+              </span>
+              <span
+                className={`rounded-md px-2.5 py-1 font-semibold ${
+                  apiKeyStatus.geminiConfigured
+                    ? "bg-emerald-100 text-emerald-800"
+                    : "bg-stone-100 text-stone-600"
+                }`}
+              >
+                Gemini {apiKeyStatus.geminiConfigured ? "configured" : "not configured"}
+              </span>
             </div>
           </section>
         </div>

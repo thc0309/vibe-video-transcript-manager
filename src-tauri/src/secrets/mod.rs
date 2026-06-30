@@ -132,6 +132,8 @@ impl SecretStore for FileSecretStore {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
     use super::*;
 
     #[test]
@@ -169,5 +171,31 @@ mod tests {
                 gemini_configured: false
             }
         );
+    }
+
+    #[test]
+    fn file_secret_store_persists_and_reloads_api_key() {
+        let suffix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("time")
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "vibe-video-transcript-manager-secrets-{suffix}.json"
+        ));
+
+        let mut store = FileSecretStore::from_path(&path);
+        store.save_api_key(ApiKeyUpdate {
+            provider: SecretProvider::Openai,
+            secret: "sk-test".to_string(),
+        });
+
+        let reloaded = FileSecretStore::from_path(&path);
+        assert_eq!(
+            reloaded.load_api_key(SecretProvider::Openai).as_deref(),
+            Some("sk-test")
+        );
+        assert!(reloaded.status().openai_configured);
+
+        std::fs::remove_file(path).expect("remove temp secret file");
     }
 }
