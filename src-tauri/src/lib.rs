@@ -1,6 +1,9 @@
+pub mod ai;
 pub mod db;
+pub mod export;
 pub mod media;
 pub mod queue;
+pub mod search;
 pub mod secrets;
 pub mod settings;
 pub mod storage;
@@ -10,25 +13,43 @@ pub mod transcription;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use ai::summarize_transcript;
+use db::categories::{
+    list_categories as list_database_categories, set_video_category, update_category_name,
+    CategoryRecord,
+};
 use db::jobs::{
     create_processing_job as create_database_processing_job,
     list_processing_jobs as list_database_processing_jobs,
     load_processing_job as load_database_processing_job,
     transition_processing_job as transition_database_processing_job, JobStatus, ProcessingJob,
 };
+use db::notes::{list_recent_notes, load_video_note, save_video_note, VideoNote};
+use db::summaries::{load_summary, save_summary, NewSummary, SummaryRecord};
+use db::tags::{
+    list_tags as list_database_tags, merge_tags, update_tag_name, upsert_ai_keywords,
+    upsert_ai_tags, TagRecord,
+};
+use db::transcripts::{
+    approved_transcript_text, list_transcript_segments, save_reviewed_transcript_segments,
+    transcript_has_saved_review, ReviewedTranscriptSegmentInput, TranscriptSegment,
+};
 use db::videos::{
     discover_video_folder as discover_database_video_folder,
     import_copied_video as insert_copied_video, import_linked_video as insert_linked_video,
     import_video_folder as import_database_video_folder, list_videos as list_database_videos,
+    load_video_by_id as load_database_video_by_id,
     update_video_metadata as update_database_video_metadata,
-    update_video_status as update_database_video_status, FolderDiscovery, FolderImportSummary,
-    VideoRecord, FAILED_STATUS,
+    update_video_status as update_database_video_status, FolderDiscovery, FolderImportSummary, VideoRecord,
+    FAILED_STATUS, TRANSCRIPT_APPROVED_STATUS, COMPLETED_STATUS, SUMMARIZING_STATUS,
 };
+use export::{export_all, ExportPaths};
 use queue::processor::{
     job_log_path, process_processing_job as run_processing_job, read_job_log, ProcessingConfig,
     ProcessingTools,
 };
-use secrets::{ApiKeyStatus, ApiKeyUpdate, SecretProvider, SecretStore, StubSecretStore};
+use search::search_library as search_database_library;
+use secrets::{ApiKeyStatus, ApiKeyUpdate, FileSecretStore, SecretProvider, SecretStore};
 use serde::{Deserialize, Serialize};
 use settings::app::{
     bundled_processing_tools, bundled_processing_tools_from_project_dir,
@@ -157,6 +178,76 @@ struct VideoMetadataInput {
     tags: Vec<String>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TranscriptReviewSegmentInput {
+    id: i64,
+    reviewed_text: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SaveTranscriptReviewInput {
+    video_id: String,
+    segments: Vec<TranscriptReviewSegmentInput>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct VideoIdInput {
+    video_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SearchInput {
+    query: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SaveNoteInput {
+    video_id: String,
+    markdown: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateCategoryInput {
+    category_id: i64,
+    name: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateTagInput {
+    tag_id: i64,
+    name: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MergeTagInput {
+    source_tag_id: i64,
+    target_tag_id: i64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SetVideoCategoryInput {
+    video_id: String,
+    category_id: Option<i64>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct VideoDetail {
+    video: VideoRecord,
+    transcript_segments: Vec<TranscriptSegment>,
+    summary: Option<SummaryRecord>,
+    note: VideoNote,
+}
+
 #[tauri::command]
 fn initialize_library_folder(
     app: tauri::AppHandle,
@@ -183,12 +274,13 @@ fn load_library_settings(app: tauri::AppHandle) -> Result<Option<LibrarySettings
 #[tauri::command]
 fn load_app_settings(app: tauri::AppHandle) -> Result<AppSettingsSummary, String> {
     let bundled_tools = bundled_processing_tools_for_app(&app);
+    let secret_store = FileSecretStore::from_path(secrets_file_path(&app)?);
 
     load_settings_file(settings_file_path(&app)?)
         .map(|settings| {
             AppSettingsSummary::from_settings(
                 settings,
-                ApiKeyStatus::default(),
+                secret_store.status(),
                 bundled_tools.as_ref(),
             )
         })
@@ -219,7 +311,7 @@ fn save_app_settings(
     existing.chunk_length_seconds = input.chunk_length_seconds;
     existing.chunk_overlap_seconds = input.chunk_overlap_seconds;
 
-    let key_status = save_api_key_inputs(input.api_keys);
+    let key_status = save_api_key_inputs(&app, input.api_keys);
     save_settings_file(&settings_path, &existing).map_err(|error| error.to_string())?;
 
     let bundled_tools = bundled_processing_tools_for_app(&app);
@@ -229,6 +321,192 @@ fn save_app_settings(
         key_status,
         bundled_tools.as_ref(),
     ))
+}
+
+#[tauri::command]
+fn load_video_detail(app: tauri::AppHandle, input: VideoIdInput) -> Result<VideoDetail, String> {
+    let database_path = library_database_path(&app)?;
+    Ok(VideoDetail {
+        video: load_database_video_by_id(&database_path, &input.video_id)
+            .map_err(|error| error.to_string())?,
+        transcript_segments: list_transcript_segments(&database_path, &input.video_id)
+            .map_err(|error| error.to_string())?,
+        summary: load_summary(&database_path, &input.video_id).map_err(|error| error.to_string())?,
+        note: load_video_note(&database_path, &input.video_id).map_err(|error| error.to_string())?,
+    })
+}
+
+#[tauri::command]
+fn save_transcript_review(
+    app: tauri::AppHandle,
+    input: SaveTranscriptReviewInput,
+) -> Result<Vec<TranscriptSegment>, String> {
+    let reviewed_segments = input
+        .segments
+        .into_iter()
+        .map(|segment| ReviewedTranscriptSegmentInput {
+            id: segment.id,
+            reviewed_text: segment.reviewed_text,
+        })
+        .collect::<Vec<_>>();
+    save_reviewed_transcript_segments(
+        library_database_path(&app)?,
+        &input.video_id,
+        &reviewed_segments,
+    )
+    .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn approve_transcript(app: tauri::AppHandle, input: VideoIdInput) -> Result<VideoRecord, String> {
+    let database_path = library_database_path(&app)?;
+    if !transcript_has_saved_review(&database_path, &input.video_id)
+        .map_err(|error| error.to_string())?
+    {
+        return Err("Save the reviewed transcript before approval".to_string());
+    }
+
+    let _ = transition_job_for_video(&database_path, &input.video_id, JobStatus::TranscriptApproved);
+    update_database_video_status(&database_path, &input.video_id, TRANSCRIPT_APPROVED_STATUS)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn generate_video_summary(
+    app: tauri::AppHandle,
+    input: VideoIdInput,
+) -> Result<VideoDetail, String> {
+    let settings = load_settings_file(settings_file_path(&app)?).map_err(|error| error.to_string())?;
+    if !settings.allow_cloud_summarization {
+        return Err("Cloud summarization is disabled in Settings".to_string());
+    }
+    if matches!(settings.default_provider, DefaultProvider::Unset) {
+        return Err("Choose an AI provider before summarizing".to_string());
+    }
+
+    let database_path = library_database_path(&app)?;
+    let video = load_database_video_by_id(&database_path, &input.video_id)
+        .map_err(|error| error.to_string())?;
+    if video.status != TRANSCRIPT_APPROVED_STATUS {
+        return Err("Transcript must be approved before summarizing".to_string());
+    }
+
+    let transcript = approved_transcript_text(&database_path, &input.video_id)
+        .map_err(|error| error.to_string())?;
+    let api_key = load_api_key_for_provider(&app, settings.default_provider)?;
+
+    let _ = transition_job_for_video(&database_path, &input.video_id, JobStatus::Summarizing);
+    let _ = update_database_video_status(&database_path, &input.video_id, SUMMARIZING_STATUS);
+
+    let (summary_output, model, prompt_version) = summarize_transcript(
+        settings.default_provider,
+        &api_key,
+        &video.title,
+        &transcript,
+    )?;
+
+    save_summary(
+        &database_path,
+        &input.video_id,
+        &NewSummary {
+            title_suggestion: Some(summary_output.title_suggestion.clone()),
+            description_suggestion: Some(summary_output.description_suggestion.clone()),
+            short_summary: summary_output.short_summary.clone(),
+            detailed_summary: summary_output.detailed_summary.clone(),
+            key_points: summary_output.key_points.clone(),
+            chapters: summary_output.chapters.clone(),
+            provider: match settings.default_provider {
+                DefaultProvider::Openai => "openai".to_string(),
+                DefaultProvider::Gemini => "gemini".to_string(),
+                DefaultProvider::Unset => "unset".to_string(),
+            },
+            model,
+            prompt_version,
+        },
+    )
+    .map_err(|error| error.to_string())?;
+    upsert_ai_tags(&database_path, &input.video_id, &summary_output.tags)
+        .map_err(|error| error.to_string())?;
+    upsert_ai_keywords(&database_path, &input.video_id, &summary_output.keywords)
+        .map_err(|error| error.to_string())?;
+    let category_id = {
+        let connection = db::migrations::create_empty_library_database(&database_path)
+            .map_err(|error| error.to_string())?;
+        db::categories::find_category_id_by_name(&connection, &summary_output.category)
+            .map_err(|error| error.to_string())?
+    };
+    set_video_category(&database_path, &input.video_id, category_id).map_err(|error| error.to_string())?;
+    let _ = transition_job_for_video(&database_path, &input.video_id, JobStatus::Completed);
+    update_database_video_status(&database_path, &input.video_id, COMPLETED_STATUS)
+        .map_err(|error| error.to_string())?;
+
+    load_video_detail(app, input)
+}
+
+#[tauri::command]
+fn search_library(app: tauri::AppHandle, input: SearchInput) -> Result<Vec<search::SearchResult>, String> {
+    search_database_library(library_database_path(&app)?, &input.query).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn save_video_note_command(
+    app: tauri::AppHandle,
+    input: SaveNoteInput,
+) -> Result<VideoNote, String> {
+    save_video_note(library_database_path(&app)?, &input.video_id, &input.markdown)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn list_recent_video_notes(app: tauri::AppHandle) -> Result<Vec<VideoNote>, String> {
+    list_recent_notes(library_database_path(&app)?, 6).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn list_categories(app: tauri::AppHandle) -> Result<Vec<CategoryRecord>, String> {
+    list_database_categories(library_database_path(&app)?).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn update_category(app: tauri::AppHandle, input: UpdateCategoryInput) -> Result<CategoryRecord, String> {
+    update_category_name(library_database_path(&app)?, input.category_id, &input.name)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn list_tags(app: tauri::AppHandle) -> Result<Vec<TagRecord>, String> {
+    list_database_tags(library_database_path(&app)?).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn update_tag(app: tauri::AppHandle, input: UpdateTagInput) -> Result<TagRecord, String> {
+    update_tag_name(library_database_path(&app)?, input.tag_id, &input.name)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn merge_tag(app: tauri::AppHandle, input: MergeTagInput) -> Result<TagRecord, String> {
+    merge_tags(
+        library_database_path(&app)?,
+        input.source_tag_id,
+        input.target_tag_id,
+    )
+    .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn set_video_category_command(
+    app: tauri::AppHandle,
+    input: SetVideoCategoryInput,
+) -> Result<(), String> {
+    set_video_category(library_database_path(&app)?, &input.video_id, input.category_id)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn export_video_artifacts(app: tauri::AppHandle, input: VideoIdInput) -> Result<ExportPaths, String> {
+    let library_root = library_root_path(&app)?;
+    export_all(library_root.join("database.sqlite"), &library_root, &input.video_id)
 }
 
 #[tauri::command]
@@ -373,6 +651,13 @@ fn transition_processing_job(
         input.error_message,
     )
     .map_err(|error| error.to_string())
+}
+
+fn secrets_file_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_config_dir()
+        .map(|config_dir| config_dir.join("secrets.json"))
+        .map_err(|error| error.to_string())
 }
 
 fn settings_file_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
@@ -555,8 +840,10 @@ fn normalize_optional_path(path: Option<String>) -> Option<PathBuf> {
     })
 }
 
-fn save_api_key_inputs(input: Option<ApiKeyInput>) -> ApiKeyStatus {
-    let mut store = StubSecretStore::default();
+fn save_api_key_inputs(app: &tauri::AppHandle, input: Option<ApiKeyInput>) -> ApiKeyStatus {
+    let mut store = FileSecretStore::from_path(
+        secrets_file_path(app).unwrap_or_else(|_| PathBuf::from("secrets.json")),
+    );
 
     if let Some(input) = input {
         if let Some(secret) = input.openai {
@@ -575,6 +862,37 @@ fn save_api_key_inputs(input: Option<ApiKeyInput>) -> ApiKeyStatus {
     }
 
     store.status()
+}
+
+fn load_api_key_for_provider(
+    app: &tauri::AppHandle,
+    provider: DefaultProvider,
+) -> Result<String, String> {
+    let store = FileSecretStore::from_path(secrets_file_path(app)?);
+    let secret = match provider {
+        DefaultProvider::Openai => store
+            .load_api_key(SecretProvider::Openai)
+            .or_else(|| std::env::var("OPENAI_API_KEY").ok()),
+        DefaultProvider::Gemini => store
+            .load_api_key(SecretProvider::Gemini)
+            .or_else(|| std::env::var("GEMINI_API_KEY").ok()),
+        DefaultProvider::Unset => None,
+    };
+
+    secret.ok_or_else(|| "API key is not configured for the selected provider".to_string())
+}
+
+fn transition_job_for_video(
+    database_path: &Path,
+    video_id: &str,
+    next_status: JobStatus,
+) -> Result<(), String> {
+    let jobs = list_database_processing_jobs(database_path).map_err(|error| error.to_string())?;
+    if let Some(job) = jobs.into_iter().find(|job| job.video_id == video_id) {
+        transition_database_processing_job(database_path, &job.id, next_status, None)
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -596,7 +914,21 @@ pub fn run() {
             enqueue_processing_job,
             process_processing_job,
             read_processing_log,
-            transition_processing_job
+            transition_processing_job,
+            load_video_detail,
+            save_transcript_review,
+            approve_transcript,
+            generate_video_summary,
+            search_library,
+            save_video_note_command,
+            list_recent_video_notes,
+            list_categories,
+            update_category,
+            list_tags,
+            update_tag,
+            merge_tag,
+            set_video_category_command,
+            export_video_artifacts
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

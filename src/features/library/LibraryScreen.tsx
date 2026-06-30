@@ -9,6 +9,8 @@ export interface LibraryApi {
 interface LibraryScreenProps {
   api?: LibraryApi;
   language?: AppLanguage;
+  onOpenReview?: (videoId: string) => void;
+  onOpenDetail?: (videoId: string) => void;
 }
 
 type ViewMode = "list" | "grid";
@@ -22,6 +24,8 @@ const defaultApi: LibraryApi = {
 export function LibraryScreen({
   api = defaultApi,
   language = "english",
+  onOpenReview,
+  onOpenDetail,
 }: LibraryScreenProps) {
   const isVietnamese = language === "vietnamese";
   const [videos, setVideos] = useState<VideoSummary[]>([]);
@@ -170,10 +174,20 @@ export function LibraryScreen({
         status !== (isVietnamese ? "Không thể tải thư viện" : "Library unavailable") &&
         visibleVideos.length > 0 &&
         (viewMode === "list" ? (
-          <VideoList language={language} videos={visibleVideos} />
+          <VideoList
+            language={language}
+            onOpenDetail={onOpenDetail}
+            onOpenReview={onOpenReview}
+            videos={visibleVideos}
+          />
         ) : (
-          <VideoGrid language={language} videos={visibleVideos} />
-        ))}
+          <VideoGrid
+            language={language}
+            onOpenDetail={onOpenDetail}
+            onOpenReview={onOpenReview}
+            videos={visibleVideos}
+          />
+        ))} 
     </section>
   );
 }
@@ -202,24 +216,29 @@ function filterAndSortVideos(
 
 function VideoList({
   language = "english",
+  onOpenDetail,
+  onOpenReview,
   videos,
 }: {
   language?: AppLanguage;
+  onOpenDetail?: (videoId: string) => void;
+  onOpenReview?: (videoId: string) => void;
   videos: VideoSummary[];
 }) {
   const isVietnamese = language === "vietnamese";
 
   return (
     <section className="overflow-hidden rounded-md border border-stone-300 bg-white shadow-sm">
-      <div className="grid grid-cols-[minmax(0,1.4fr)_120px_120px] border-b border-stone-200 bg-stone-50 px-4 py-2 text-xs font-semibold uppercase text-slate-500">
+      <div className="grid grid-cols-[minmax(0,1.2fr)_120px_120px_180px] border-b border-stone-200 bg-stone-50 px-4 py-2 text-xs font-semibold uppercase text-slate-500">
         <p>Video</p>
         <p>{isVietnamese ? "Chế độ" : "Mode"}</p>
         <p>{isVietnamese ? "Trạng thái" : "Status"}</p>
+        <p>{isVietnamese ? "Thao tác" : "Actions"}</p>
       </div>
       <div className="divide-y divide-stone-200">
         {videos.map((video) => (
           <article
-            className="grid grid-cols-[minmax(0,1.4fr)_120px_120px] gap-3 px-4 py-3"
+            className="grid grid-cols-[minmax(0,1.2fr)_120px_120px_180px] gap-3 px-4 py-3"
             key={video.id}
           >
             <VideoIdentity video={video} />
@@ -229,6 +248,24 @@ function VideoList({
             <p className="text-sm font-semibold text-amber-700">
               {formatStatus(video.status, language)}
             </p>
+            <div className="flex flex-wrap gap-2">
+              {video.status === "waiting_review" && (
+                <button
+                  className="rounded-md border border-stone-300 px-3 py-1 text-sm font-semibold text-slate-900"
+                  onClick={() => onOpenReview?.(video.id)}
+                  type="button"
+                >
+                  {isVietnamese ? "Review" : "Review"}
+                </button>
+              )}
+              <button
+                className="rounded-md border border-stone-300 px-3 py-1 text-sm font-semibold text-slate-900"
+                onClick={() => onOpenDetail?.(video.id)}
+                type="button"
+              >
+                {isVietnamese ? "Chi tiết" : "Detail"}
+              </button>
+            </div>
           </article>
         ))}
       </div>
@@ -238,9 +275,13 @@ function VideoList({
 
 function VideoGrid({
   language = "english",
+  onOpenDetail,
+  onOpenReview,
   videos,
 }: {
   language?: AppLanguage;
+  onOpenDetail?: (videoId: string) => void;
+  onOpenReview?: (videoId: string) => void;
   videos: VideoSummary[];
 }) {
   return (
@@ -258,6 +299,24 @@ function VideoGrid({
             <span className="rounded-md bg-amber-100 px-2 py-1 text-amber-800">
               {formatStatus(video.status, language)}
             </span>
+          </div>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {video.status === "waiting_review" && (
+              <button
+                className="rounded-md border border-stone-300 px-3 py-1 text-sm font-semibold text-slate-900"
+                onClick={() => onOpenReview?.(video.id)}
+                type="button"
+              >
+                Review
+              </button>
+            )}
+            <button
+              className="rounded-md border border-stone-300 px-3 py-1 text-sm font-semibold text-slate-900"
+              onClick={() => onOpenDetail?.(video.id)}
+              type="button"
+            >
+              Detail
+            </button>
           </div>
         </article>
       ))}

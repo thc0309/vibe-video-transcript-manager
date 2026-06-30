@@ -1,6 +1,6 @@
 # Implementation Plan: Personal Video Knowledge Library
 
-Status: Draft for human review
+Status: Implemented through T31 except T30/T32 manual release gates
 
 Spec: [SPEC.md](../SPEC.md)
 

@@ -15,6 +15,9 @@ pub const PENDING_STATUS: &str = "pending";
 pub const EXTRACTING_AUDIO_STATUS: &str = "extracting_audio";
 pub const TRANSCRIBING_STATUS: &str = "transcribing";
 pub const TRANSCRIPT_DRAFT_STATUS: &str = "transcript_draft";
+pub const TRANSCRIPT_APPROVED_STATUS: &str = "transcript_approved";
+pub const SUMMARIZING_STATUS: &str = "summarizing";
+pub const COMPLETED_STATUS: &str = "completed";
 pub const FAILED_STATUS: &str = "failed";
 
 const SUPPORTED_VIDEO_EXTENSIONS: &[&str] = &["mp4", "mov", "mkv", "webm", "m4v", "avi"];

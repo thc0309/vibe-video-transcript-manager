@@ -27,6 +27,12 @@ pub struct NewTranscriptSegment {
     pub raw_text: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewedTranscriptSegmentInput {
+    pub id: i64,
+    pub reviewed_text: String,
+}
+
 #[derive(Debug)]
 pub enum TranscriptError {
     Database(DbError),
@@ -109,6 +115,7 @@ pub fn replace_transcript_segments(
     }
 
     transaction.commit()?;
+    refresh_transcript_fts(&connection, video_id)?;
     list_transcript_segments_with_connection(&connection, video_id)
 }
 
@@ -141,6 +148,126 @@ fn list_transcript_segments_with_connection(
     let rows = statement.query_map(params![video_id], read_transcript_segment)?;
 
     rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+}
+
+pub fn save_reviewed_transcript_segments(
+    database_path: impl AsRef<Path>,
+    video_id: &str,
+    segments: &[ReviewedTranscriptSegmentInput],
+) -> TranscriptResult<Vec<TranscriptSegment>> {
+    let mut connection = create_empty_library_database(database_path)?;
+    let transaction = connection.transaction()?;
+
+    for segment in segments {
+        let reviewed_text = segment.reviewed_text.trim();
+        if reviewed_text.is_empty() {
+            return Err(TranscriptError::InvalidSegment(
+                "reviewed transcript text cannot be empty".to_string(),
+            ));
+        }
+
+        let updated_rows = transaction.execute(
+            "UPDATE transcript_segments
+             SET reviewed_text = ?1,
+                 needs_review = 0,
+                 updated_at = CURRENT_TIMESTAMP
+             WHERE id = ?2 AND video_id = ?3",
+            params![reviewed_text, segment.id, video_id],
+        )?;
+
+        if updated_rows == 0 {
+            return Err(TranscriptError::InvalidSegment(format!(
+                "transcript segment does not exist for video: {}",
+                segment.id
+            )));
+        }
+    }
+
+    transaction.commit()?;
+    refresh_transcript_fts(&connection, video_id)?;
+    list_transcript_segments_with_connection(&connection, video_id)
+}
+
+pub fn transcript_has_saved_review(
+    database_path: impl AsRef<Path>,
+    video_id: &str,
+) -> TranscriptResult<bool> {
+    let connection = create_empty_library_database(database_path)?;
+    let review_count: i64 = connection.query_row(
+        "SELECT COUNT(*) FROM transcript_segments
+         WHERE video_id = ?1
+           AND reviewed_text IS NOT NULL
+           AND TRIM(reviewed_text) != ''
+           AND needs_review = 0",
+        params![video_id],
+        |row| row.get(0),
+    )?;
+
+    Ok(review_count > 0)
+}
+
+pub fn approved_transcript_text(
+    database_path: impl AsRef<Path>,
+    video_id: &str,
+) -> TranscriptResult<String> {
+    let segments = list_transcript_segments(database_path, video_id)?;
+    let approved = segments
+        .iter()
+        .map(|segment| {
+            let text = segment
+                .reviewed_text
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .unwrap_or(segment.raw_text.trim());
+            format!(
+                "[{:.3}-{:.3}] {}",
+                segment.start_time_seconds, segment.end_time_seconds, text
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    if approved.trim().is_empty() {
+        return Err(TranscriptError::InvalidSegment(
+            "approved transcript is empty".to_string(),
+        ));
+    }
+
+    Ok(approved)
+}
+
+pub fn refresh_transcript_fts(connection: &Connection, video_id: &str) -> TranscriptResult<()> {
+    connection.execute(
+        "DELETE FROM transcript_segments_fts WHERE video_id = ?1",
+        params![video_id],
+    )?;
+
+    let mut statement = connection.prepare(
+        "SELECT id, raw_text, COALESCE(cleaned_text, ''), COALESCE(reviewed_text, '')
+         FROM transcript_segments
+         WHERE video_id = ?1
+         ORDER BY segment_index",
+    )?;
+    let rows = statement.query_map(params![video_id], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, String>(3)?,
+        ))
+    })?;
+
+    for row in rows {
+        let (id, raw_text, cleaned_text, reviewed_text) = row?;
+        connection.execute(
+            "INSERT INTO transcript_segments_fts (rowid, video_id, raw_text, cleaned_text, reviewed_text)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![id, video_id, raw_text, cleaned_text, reviewed_text],
+        )?;
+    }
+
+    Ok(())
 }
 
 fn validate_segments(segments: &[NewTranscriptSegment]) -> TranscriptResult<()> {
@@ -246,6 +373,43 @@ mod tests {
         assert_eq!(segments.len(), 2);
         assert!(segments.iter().all(|segment| segment.needs_review));
         assert_eq!(segments[0].raw_text, "Xin chao");
+
+        std::fs::remove_file(database_path).expect("remove temporary database");
+    }
+
+    #[test]
+    fn save_reviewed_transcript_segments_keeps_raw_text() {
+        let database_path = temp_database_path("transcript-reviewed");
+        seed_video(&database_path);
+
+        let original = replace_transcript_segments(
+            &database_path,
+            "video_1",
+            &[NewTranscriptSegment {
+                segment_index: 0,
+                start_time_seconds: 0.0,
+                end_time_seconds: 1.5,
+                raw_text: "Xin chao".to_string(),
+            }],
+        )
+        .expect("seed transcript");
+
+        let updated = save_reviewed_transcript_segments(
+            &database_path,
+            "video_1",
+            &[ReviewedTranscriptSegmentInput {
+                id: original[0].id,
+                reviewed_text: "Xin chao Viet Nam".to_string(),
+            }],
+        )
+        .expect("save reviewed transcript");
+
+        assert_eq!(updated[0].raw_text, "Xin chao");
+        assert_eq!(
+            updated[0].reviewed_text.as_deref(),
+            Some("Xin chao Viet Nam")
+        );
+        assert!(!updated[0].needs_review);
 
         std::fs::remove_file(database_path).expect("remove temporary database");
     }

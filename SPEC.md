@@ -1,6 +1,6 @@
 # Spec: Personal Video Knowledge Library
 
-Status: Draft for review
+Status: Implementation complete through Phase 8 and most of Phase 9; manual performance/release gates remain
 
 Source: `/Users/chuongtong/Project/personal-video-knowledge-library-plan.md`
 

@@ -1,9 +1,16 @@
 import type { AppRouteId } from "../../app/routes";
-import type { AppLanguage } from "../../lib/tauri";
+import { useEffect, useState } from "react";
+
+import {
+  listRecentVideoNotes,
+  type AppLanguage,
+  type VideoNote,
+} from "../../lib/tauri";
 
 interface DashboardProps {
   language?: AppLanguage;
   onRouteChange: (routeId: AppRouteId) => void;
+  onOpenDetail?: (videoId: string) => void;
 }
 
 const englishQueueRows = [
@@ -51,9 +58,33 @@ const categoryRows = [
   "Other",
 ];
 
-export function Dashboard({ language = "english", onRouteChange }: DashboardProps) {
+export function Dashboard({
+  language = "english",
+  onRouteChange,
+  onOpenDetail,
+}: DashboardProps) {
   const isVietnamese = language === "vietnamese";
   const queueRows = isVietnamese ? vietnameseQueueRows : englishQueueRows;
+  const [recentNotes, setRecentNotes] = useState<VideoNote[]>([]);
+
+  useEffect(() => {
+    let isCurrent = true;
+    void listRecentVideoNotes()
+      .then((notes) => {
+        if (isCurrent) {
+          setRecentNotes(notes);
+        }
+      })
+      .catch(() => {
+        if (isCurrent) {
+          setRecentNotes([]);
+        }
+      });
+
+    return () => {
+      isCurrent = false;
+    };
+  }, []);
 
   return (
     <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
@@ -161,6 +192,31 @@ export function Dashboard({ language = "english", onRouteChange }: DashboardProp
               >
                 {category}
               </span>
+            ))}
+          </div>
+        </section>
+
+        <section className="rounded-lg border border-slate-200 bg-white p-4">
+          <div className="flex items-center justify-between gap-3">
+            <h3 className="text-base font-semibold text-slate-950">
+              {isVietnamese ? "Ghi chú gần đây" : "Recent notes"}
+            </h3>
+          </div>
+          <div className="mt-3 grid gap-2">
+            {recentNotes.length === 0 && (
+              <p className="text-sm text-slate-600">
+                {isVietnamese ? "Chưa có ghi chú" : "No recent notes"}
+              </p>
+            )}
+            {recentNotes.map((note) => (
+              <button
+                className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-left text-sm text-slate-700"
+                key={note.videoId}
+                onClick={() => onOpenDetail?.(note.videoId)}
+                type="button"
+              >
+                {note.markdown.slice(0, 96) || note.videoId}
+              </button>
             ))}
           </div>
         </section>

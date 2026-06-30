@@ -86,6 +86,77 @@ export interface VideoSummary {
   importedAt: string;
 }
 
+export interface TranscriptSegment {
+  id: number;
+  videoId: string;
+  segmentIndex: number;
+  startTimeSeconds: number;
+  endTimeSeconds: number;
+  rawText: string;
+  reviewedText: string | null;
+  needsReview: boolean;
+}
+
+export interface ChapterRecord {
+  title: string;
+  startTimeSeconds: number;
+  endTimeSeconds: number;
+}
+
+export interface SummaryRecord {
+  videoId: string;
+  titleSuggestion: string | null;
+  descriptionSuggestion: string | null;
+  shortSummary: string | null;
+  detailedSummary: string | null;
+  keyPoints: string[];
+  chapters: ChapterRecord[];
+  provider: string | null;
+  model: string | null;
+  promptVersion: string | null;
+}
+
+export interface VideoNote {
+  videoId: string;
+  markdown: string;
+  updatedAt: string;
+}
+
+export interface VideoDetail {
+  video: VideoSummary;
+  transcriptSegments: TranscriptSegment[];
+  summary: SummaryRecord | null;
+  note: VideoNote;
+}
+
+export interface SearchResult {
+  videoId: string;
+  title: string;
+  matchKind: string;
+  snippet: string;
+  timestampSeconds: number | null;
+}
+
+export interface CategoryRecord {
+  id: number;
+  name: string;
+  videoCount: number;
+}
+
+export interface TagRecord {
+  id: number;
+  name: string;
+  videoCount: number;
+}
+
+export interface ExportPaths {
+  markdownPath: string;
+  jsonPath: string;
+  docxPath: string;
+  srtPath: string;
+  vttPath: string;
+}
+
 export type ImportStorageMode = VideoSummary["storageMode"];
 
 export interface DiscoveredVideoFile {
@@ -128,6 +199,143 @@ export interface ProcessingJob {
   errorMessage: string | null;
   attempts: number;
   updatedAt: string;
+}
+
+export function loadVideoDetail(videoId: string) {
+  if (!isTauriAvailable()) {
+    return Promise.reject(new Error("Desktop runtime unavailable"));
+  }
+
+  return invoke<VideoDetail>("load_video_detail", {
+    input: { videoId },
+  });
+}
+
+export function saveTranscriptReview(input: {
+  videoId: string;
+  segments: Array<{ id: number; reviewedText: string }>;
+}) {
+  if (!isTauriAvailable()) {
+    return Promise.resolve([] satisfies TranscriptSegment[]);
+  }
+
+  return invoke<TranscriptSegment[]>("save_transcript_review", { input });
+}
+
+export function approveTranscript(videoId: string) {
+  if (!isTauriAvailable()) {
+    return Promise.reject(new Error("Desktop runtime unavailable"));
+  }
+
+  return invoke<VideoSummary>("approve_transcript", {
+    input: { videoId },
+  });
+}
+
+export function generateVideoSummary(videoId: string) {
+  if (!isTauriAvailable()) {
+    return Promise.reject(new Error("Desktop runtime unavailable"));
+  }
+
+  return invoke<VideoDetail>("generate_video_summary", {
+    input: { videoId },
+  });
+}
+
+export function searchLibrary(query: string) {
+  if (!isTauriAvailable()) {
+    return Promise.resolve([] satisfies SearchResult[]);
+  }
+
+  return invoke<SearchResult[]>("search_library", {
+    input: { query },
+  });
+}
+
+export function saveVideoNote(input: { videoId: string; markdown: string }) {
+  if (!isTauriAvailable()) {
+    return Promise.resolve({
+      videoId: input.videoId,
+      markdown: input.markdown,
+      updatedAt: "",
+    } satisfies VideoNote);
+  }
+
+  return invoke<VideoNote>("save_video_note_command", { input });
+}
+
+export function listRecentVideoNotes() {
+  if (!isTauriAvailable()) {
+    return Promise.resolve([] satisfies VideoNote[]);
+  }
+
+  return invoke<VideoNote[]>("list_recent_video_notes");
+}
+
+export function listCategories() {
+  if (!isTauriAvailable()) {
+    return Promise.resolve([] satisfies CategoryRecord[]);
+  }
+
+  return invoke<CategoryRecord[]>("list_categories");
+}
+
+export function updateCategory(categoryId: number, name: string) {
+  if (!isTauriAvailable()) {
+    return Promise.reject(new Error("Desktop runtime unavailable"));
+  }
+
+  return invoke<CategoryRecord>("update_category", {
+    input: { categoryId, name },
+  });
+}
+
+export function listTags() {
+  if (!isTauriAvailable()) {
+    return Promise.resolve([] satisfies TagRecord[]);
+  }
+
+  return invoke<TagRecord[]>("list_tags");
+}
+
+export function updateTag(tagId: number, name: string) {
+  if (!isTauriAvailable()) {
+    return Promise.reject(new Error("Desktop runtime unavailable"));
+  }
+
+  return invoke<TagRecord>("update_tag", {
+    input: { tagId, name },
+  });
+}
+
+export function mergeTag(sourceTagId: number, targetTagId: number) {
+  if (!isTauriAvailable()) {
+    return Promise.reject(new Error("Desktop runtime unavailable"));
+  }
+
+  return invoke<TagRecord>("merge_tag", {
+    input: { sourceTagId, targetTagId },
+  });
+}
+
+export function setVideoCategory(videoId: string, categoryId: number | null) {
+  if (!isTauriAvailable()) {
+    return Promise.resolve();
+  }
+
+  return invoke<void>("set_video_category_command", {
+    input: { videoId, categoryId },
+  });
+}
+
+export function exportVideoArtifacts(videoId: string) {
+  if (!isTauriAvailable()) {
+    return Promise.reject(new Error("Desktop runtime unavailable"));
+  }
+
+  return invoke<ExportPaths>("export_video_artifacts", {
+    input: { videoId },
+  });
 }
 
 export async function chooseLibraryFolder() {

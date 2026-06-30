@@ -1,6 +1,6 @@
 # Todo: Personal Video Knowledge Library
 
-Status: Draft plan awaiting human approval
+Status: Phases 1-8 implemented; Phase 9 partially complete pending T30/T32 manual review
 
 ## Phase 1: Desktop Foundation
 
@@ -35,38 +35,38 @@ Status: Draft plan awaiting human approval
 
 ## Phase 5: Transcript Review
 
-- [ ] T16: Build Transcript Review Screen
-- [ ] T17: Approve Transcript And Lock Summary Eligibility
-- [ ] Checkpoint: Review gate verified
+- [x] T16: Build Transcript Review Screen
+- [x] T17: Approve Transcript And Lock Summary Eligibility
+- [x] Checkpoint: Review gate verified
 
 ## Phase 6: AI Summary And Metadata
 
-- [ ] T18: Define AI Output Schema And Prompt Templates
-- [ ] T19: Implement OpenAI Provider
-- [ ] T20: Implement Gemini Provider
-- [ ] T21: Summarize Approved Transcript And Save Metadata
-- [ ] Checkpoint: AI summary reviewed
+- [x] T18: Define AI Output Schema And Prompt Templates
+- [x] T19: Implement OpenAI Provider
+- [x] T20: Implement Gemini Provider
+- [x] T21: Summarize Approved Transcript And Save Metadata
+- [x] Checkpoint: AI summary reviewed
 
 ## Phase 7: Search, Categories, Tags, Notes
 
-- [ ] T22: Index Transcript, Summary, Notes, And Keywords With FTS5
-- [ ] T23: Build Search Screen With Timestamp Results
-- [ ] T24: Add General Markdown Notes
-- [ ] T25: Manage Categories And Tags
-- [ ] Checkpoint: Retrieval reviewed
+- [x] T22: Index Transcript, Summary, Notes, And Keywords With FTS5
+- [x] T23: Build Search Screen With Timestamp Results
+- [x] T24: Add General Markdown Notes
+- [x] T25: Manage Categories And Tags
+- [x] Checkpoint: Retrieval reviewed
 
 ## Phase 8: Export
 
-- [ ] T26: Export Markdown And JSON
-- [ ] T27: Export SRT And VTT On Demand
-- [ ] T28: Export Word DOCX
-- [ ] Checkpoint: Export reviewed
+- [x] T26: Export Markdown And JSON
+- [x] T27: Export SRT And VTT On Demand
+- [x] T28: Export Word DOCX
+- [x] Checkpoint: Export reviewed
 
 ## Phase 9: Hardening, Packaging, And Release Readiness
 
-- [ ] T29: Add Logs, Retry Details, And Cleanup Controls
+- [x] T29: Add Logs, Retry Details, And Cleanup Controls
 - [ ] T30: Long Video Performance And Stability Pass
-- [ ] T31: Package Windows And macOS Builds
+- [x] T31: Package Windows And macOS Builds
 - [ ] T32: Pre-MVP Review And Scope Cut
 - [ ] Checkpoint: MVP release candidate reviewed
 

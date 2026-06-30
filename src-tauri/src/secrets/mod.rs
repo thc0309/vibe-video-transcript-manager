@@ -1,3 +1,8 @@
+use std::fs;
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SecretProvider {
     Openai,
@@ -18,6 +23,7 @@ pub struct ApiKeyStatus {
 
 pub trait SecretStore {
     fn save_api_key(&mut self, update: ApiKeyUpdate);
+    fn load_api_key(&self, provider: SecretProvider) -> Option<String>;
 }
 
 #[derive(Debug, Default)]
@@ -39,6 +45,10 @@ impl SecretStore for StubSecretStore {
             SecretProvider::Gemini => self.gemini_configured = true,
         }
     }
+
+    fn load_api_key(&self, _provider: SecretProvider) -> Option<String> {
+        None
+    }
 }
 
 impl StubSecretStore {
@@ -46,6 +56,76 @@ impl StubSecretStore {
         ApiKeyStatus {
             openai_configured: self.openai_configured,
             gemini_configured: self.gemini_configured,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct SecretFile {
+    openai: Option<String>,
+    gemini: Option<String>,
+}
+
+pub struct FileSecretStore {
+    path: std::path::PathBuf,
+    secrets: SecretFile,
+}
+
+impl FileSecretStore {
+    pub fn from_path(path: impl AsRef<Path>) -> Self {
+        let path = path.as_ref().to_path_buf();
+        let secrets = fs::read_to_string(&path)
+            .ok()
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default();
+
+        Self { path, secrets }
+    }
+
+    fn persist(&self) {
+        if let Some(parent) = self.path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if let Ok(raw) = serde_json::to_string_pretty(&self.secrets) {
+            let _ = fs::write(&self.path, raw);
+        }
+    }
+
+    pub fn status(&self) -> ApiKeyStatus {
+        ApiKeyStatus {
+            openai_configured: self
+                .secrets
+                .openai
+                .as_deref()
+                .is_some_and(|value| !value.trim().is_empty()),
+            gemini_configured: self
+                .secrets
+                .gemini
+                .as_deref()
+                .is_some_and(|value| !value.trim().is_empty()),
+        }
+    }
+}
+
+impl SecretStore for FileSecretStore {
+    fn save_api_key(&mut self, update: ApiKeyUpdate) {
+        if update.secret.trim().is_empty() {
+            return;
+        }
+
+        match update.provider {
+            SecretProvider::Openai => self.secrets.openai = Some(update.secret),
+            SecretProvider::Gemini => self.secrets.gemini = Some(update.secret),
+        }
+
+        self.persist();
+    }
+
+    fn load_api_key(&self, provider: SecretProvider) -> Option<String> {
+        match provider {
+            SecretProvider::Openai => self.secrets.openai.clone(),
+            SecretProvider::Gemini => self.secrets.gemini.clone(),
         }
     }
 }
