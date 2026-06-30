@@ -90,6 +90,10 @@ Build a bundled macOS app after assets are prepared:
 npm run tauri:build:bundled
 ```
 
+On Windows, the same command builds the release app folder instead of an MSI/NSIS
+installer because the bundled `large-v3` model is larger than Windows installer
+tool limits.
+
 ## Run On Windows
 
 ### Install Dependencies

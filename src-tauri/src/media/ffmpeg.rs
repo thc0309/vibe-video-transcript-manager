@@ -1,7 +1,8 @@
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+
+use crate::process::hidden_command;
 
 #[derive(Debug)]
 pub enum FfmpegError {
@@ -53,7 +54,7 @@ pub fn extract_normalized_wav(
         fs::create_dir_all(parent)?;
     }
 
-    let output = Command::new(ffmpeg_path)
+    let output = hidden_command(ffmpeg_path)
         .arg("-y")
         .arg("-i")
         .arg(input_path)
@@ -87,7 +88,7 @@ pub fn extract_wav_segment(
         fs::create_dir_all(parent)?;
     }
 
-    let output = Command::new(ffmpeg_path)
+    let output = hidden_command(ffmpeg_path)
         .arg("-y")
         .arg("-ss")
         .arg(format_seconds(start_seconds))

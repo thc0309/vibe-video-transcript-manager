@@ -75,6 +75,7 @@ pub enum ToolSetupMode {
 }
 
 pub const BUNDLED_MODEL_RELATIVE_PATH: &str = "models/whisper/ggml-large-v3.bin";
+const BUNDLED_WHISPER_CLI_BASE_NAME: &str = "whisper-whisper-cli";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BundledProcessingTools {
@@ -224,12 +225,18 @@ pub fn bundled_processing_tools(resource_dir: impl AsRef<Path>) -> BundledProces
     let resource_dir = resource_dir.as_ref();
 
     BundledProcessingTools {
-        ffmpeg_path: resource_dir
-            .join("binaries")
-            .join(platform_sidecar_name("ffmpeg")),
-        whisper_cpp_path: resource_dir
-            .join("binaries")
-            .join(platform_sidecar_name("whisper-cli")),
+        ffmpeg_path: first_existing_path([
+            resource_dir.join(platform_runtime_binary_name("ffmpeg")),
+            resource_dir
+                .join("binaries")
+                .join(platform_sidecar_name("ffmpeg")),
+        ]),
+        whisper_cpp_path: first_existing_path([
+            resource_dir.join(platform_runtime_binary_name(BUNDLED_WHISPER_CLI_BASE_NAME)),
+            resource_dir
+                .join("binaries")
+                .join(platform_sidecar_name(BUNDLED_WHISPER_CLI_BASE_NAME)),
+        ]),
         model_path: resource_dir.join(BUNDLED_MODEL_RELATIVE_PATH),
     }
 }
@@ -245,7 +252,7 @@ pub fn bundled_processing_tools_from_project_dir(
             .join(platform_sidecar_name("ffmpeg")),
         whisper_cpp_path: project_dir
             .join("binaries")
-            .join(platform_sidecar_name("whisper-cli")),
+            .join(platform_sidecar_name(BUNDLED_WHISPER_CLI_BASE_NAME)),
         model_path: project_dir
             .join("resources")
             .join(BUNDLED_MODEL_RELATIVE_PATH),
@@ -274,6 +281,22 @@ fn tool_error_message(label: &str, setup_mode: ToolSetupMode) -> String {
 
 fn path_is_existing_file(path: &Option<PathBuf>) -> bool {
     path.as_ref().is_some_and(|path| path.is_file())
+}
+
+fn first_existing_path<const N: usize>(paths: [PathBuf; N]) -> PathBuf {
+    paths
+        .iter()
+        .find(|path| path.is_file())
+        .cloned()
+        .unwrap_or_else(|| paths[0].clone())
+}
+
+fn platform_runtime_binary_name(base_name: &str) -> String {
+    if cfg!(target_os = "windows") {
+        format!("{base_name}.exe")
+    } else {
+        base_name.to_string()
+    }
 }
 
 fn platform_sidecar_name(base_name: &str) -> String {
@@ -492,5 +515,55 @@ mod tests {
         assert!(validation.errors.is_empty());
 
         fs::remove_dir_all(resource_dir).expect("remove temporary resource dir");
+    }
+
+    #[test]
+    fn validation_accepts_no_bundle_release_tool_layout() {
+        let resource_dir = std::env::temp_dir().join(format!(
+            "vibe-video-transcript-manager-release-resources-{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("system time should be after unix epoch")
+                .as_nanos()
+        ));
+        let model_path = resource_dir.join(BUNDLED_MODEL_RELATIVE_PATH);
+
+        fs::create_dir_all(model_path.parent().expect("model parent"))
+            .expect("create bundled model dir");
+        fs::write(
+            resource_dir.join(platform_runtime_binary_name("ffmpeg")),
+            b"ffmpeg",
+        )
+        .expect("write release ffmpeg");
+        fs::write(
+            resource_dir.join(platform_runtime_binary_name(BUNDLED_WHISPER_CLI_BASE_NAME)),
+            b"whisper",
+        )
+        .expect("write release whisper");
+        fs::write(model_path, b"model").expect("write model");
+
+        let validation = validate_processing_settings_with_resources(
+            &AppSettings::default(),
+            Some(&resource_dir),
+        );
+
+        assert!(validation.can_process);
+        assert!(validation.ffmpeg_path_valid);
+        assert!(validation.whisper_cpp_path_valid);
+        assert!(validation.model_path_valid);
+
+        fs::remove_dir_all(resource_dir).expect("remove temporary resource dir");
+    }
+
+    #[test]
+    fn bundled_processing_tools_use_current_whisper_cli_sidecar_name() {
+        let tools = bundled_processing_tools("resources");
+
+        assert!(tools
+            .whisper_cpp_path
+            .file_name()
+            .expect("whisper sidecar file name")
+            .to_string_lossy()
+            .starts_with(BUNDLED_WHISPER_CLI_BASE_NAME));
     }
 }

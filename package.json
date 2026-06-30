@@ -11,7 +11,9 @@
     "lint": "eslint . --max-warnings=0",
     "preview": "vite preview",
     "tauri": "tauri",
-    "tauri:build:bundled": "tauri build --config src-tauri/tauri.bundle.conf.json",
+    "tauri:build:bundled": "node scripts/tauri-build-bundled.mjs",
+    "package:portable": "npm run tauri:build:bundled && npm run package:portable:existing",
+    "package:portable:existing": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/create-portable-package.ps1",
     "test": "vitest run"
   },
   "dependencies": {

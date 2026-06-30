@@ -2,6 +2,7 @@ pub mod ai;
 pub mod db;
 pub mod export;
 pub mod media;
+pub mod process;
 pub mod queue;
 pub mod search;
 pub mod secrets;

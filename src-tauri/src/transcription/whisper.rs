@@ -1,6 +1,7 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+
+use crate::process::hidden_command;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct WhisperSegment {
@@ -68,13 +69,18 @@ pub fn transcribe_audio(
 
     validate_inputs(whisper_path, model_path, audio_path)?;
 
-    let output = Command::new(whisper_path)
+    let mut command = hidden_command(whisper_path);
+    configure_runtime_directory(&mut command, whisper_path);
+
+    let output = command
         .arg("-m")
         .arg(model_path)
         .arg("-f")
         .arg(audio_path)
         .arg("-l")
         .arg("auto")
+        .arg("-t")
+        .arg(whisper_thread_count().to_string())
         .arg("-osrt")
         .output()?;
     let combined_output = combined_output(&output.stdout, &output.stderr);
@@ -113,6 +119,28 @@ fn validate_inputs(whisper_path: &Path, model_path: &Path, audio_path: &Path) ->
     }
 
     Ok(())
+}
+
+fn configure_runtime_directory(command: &mut std::process::Command, whisper_path: &Path) {
+    if let Some(parent) = whisper_path.parent() {
+        let bundled_runtime_dir = parent.join("binaries");
+
+        if bundled_runtime_dir.is_dir() {
+            command.current_dir(bundled_runtime_dir);
+        }
+    }
+}
+
+fn whisper_thread_count() -> usize {
+    let available_threads = std::thread::available_parallelism()
+        .map(usize::from)
+        .unwrap_or(4);
+
+    bounded_thread_count(available_threads)
+}
+
+fn bounded_thread_count(available_threads: usize) -> usize {
+    available_threads.clamp(1, 16)
 }
 
 fn parse_timestamped_line(line: &str) -> Option<WhisperSegment> {
@@ -188,6 +216,13 @@ mod tests {
         assert_eq!(segments[0].start_time_seconds, 0.0);
         assert_eq!(segments[0].end_time_seconds, 1.25);
         assert_eq!(segments[1].text, "The gioi");
+    }
+
+    #[test]
+    fn whisper_thread_count_uses_available_cpu_with_upper_bound() {
+        assert_eq!(bounded_thread_count(1), 1);
+        assert_eq!(bounded_thread_count(8), 8);
+        assert_eq!(bounded_thread_count(32), 16);
     }
 
     #[test]

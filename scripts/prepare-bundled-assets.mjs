@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { createReadStream, createWriteStream } from "node:fs";
 import { chmod, copyFile, mkdir, readdir, rm, stat } from "node:fs/promises";
 import { get } from "node:https";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 
@@ -16,6 +16,7 @@ const cacheDir = process.env.VVT_ASSET_CACHE_DIR
   : join(projectRoot, ".asset-cache");
 const binariesDir = join(projectRoot, "src-tauri", "binaries");
 const modelDir = join(projectRoot, "src-tauri", "resources", "models", "whisper");
+const whisperCliBaseName = "whisper-whisper-cli";
 
 const whisperVersion = "v1.9.1";
 const model = {
@@ -95,9 +96,9 @@ async function prepareFfmpeg(triple) {
 }
 
 async function prepareWhisper(triple) {
-  const destination = join(binariesDir, executableName("whisper-cli", triple));
+  const destination = join(binariesDir, executableName(whisperCliBaseName, triple));
 
-  if (await exists(destination)) {
+  if (await exists(destination) && process.platform !== "win32") {
     console.log(`whisper.cpp already exists: ${destination}`);
     return;
   }
@@ -124,18 +125,27 @@ async function prepareWindowsWhisper(destination) {
   await mkdir(extractDir, { recursive: true });
   new AdmZip(archivePath).extractAllTo(extractDir, true);
 
-  const candidate = await findFirstFile(extractDir, [
-    "whisper-cli.exe",
-    "main.exe",
-    "whisper.exe",
-  ]);
+  const candidate = await findFirstFile(extractDir, ["whisper-cli.exe"]);
 
   if (!candidate) {
     throw new Error("Could not find whisper.cpp executable in Windows release archive");
   }
 
   await copyFile(candidate, destination);
+  await copyWindowsWhisperRuntimeFiles(dirname(candidate));
   console.log(`Prepared whisper.cpp: ${destination}`);
+}
+
+async function copyWindowsWhisperRuntimeFiles(releaseDir) {
+  const entries = await readdir(releaseDir, { withFileTypes: true });
+
+  for (const entry of entries) {
+    if (!entry.isFile() || extname(entry.name).toLowerCase() !== ".dll") {
+      continue;
+    }
+
+    await copyFile(join(releaseDir, entry.name), join(binariesDir, entry.name));
+  }
 }
 
 async function prepareMacWhisper(destination) {
