@@ -408,15 +408,15 @@ High-risk work should happen early enough to expose blockers: Tauri scaffold, SQ
 
 **Acceptance criteria:**
 
-- [ ] App validates FFmpeg path before execution.
-- [ ] Successful extraction writes `audio.wav`.
-- [ ] Failure moves job to Failed with logs.
+- [x] App validates FFmpeg path before execution.
+- [x] Successful extraction writes `audio.wav`.
+- [x] Failure moves job to Failed with logs.
 
 **Verification:**
 
-- [ ] Run Rust command-wrapper tests with a fake FFmpeg binary.
+- [x] Run Rust command-wrapper tests with a fake FFmpeg binary.
 - [ ] Manual check with a short sample video and real FFmpeg.
-- [ ] Confirm no cloud network call occurs.
+- [x] Confirm no cloud network call occurs.
 
 **Dependencies:** T06, T11
 
@@ -436,14 +436,14 @@ High-risk work should happen early enough to expose blockers: Tauri scaffold, SQ
 
 **Acceptance criteria:**
 
-- [ ] Chunk metadata records source start/end times.
-- [ ] Overlap is applied consistently.
-- [ ] Chunking handles short audio without unnecessary splits.
+- [x] Chunk metadata records source start/end times.
+- [x] Overlap is applied consistently.
+- [x] Chunking handles short audio without unnecessary splits.
 
 **Verification:**
 
-- [ ] Run chunk boundary unit tests.
-- [ ] Run temp-file cleanup tests.
+- [x] Run chunk boundary unit tests.
+- [x] Run temp-file cleanup tests.
 - [ ] Manual inspect generated chunk files for a sample video.
 
 **Dependencies:** T12
@@ -464,14 +464,14 @@ High-risk work should happen early enough to expose blockers: Tauri scaffold, SQ
 
 **Acceptance criteria:**
 
-- [ ] App validates `whisper.cpp` binary and model path.
-- [ ] Raw transcript segments are persisted with start/end timestamps.
-- [ ] Job moves to Waiting Review after successful transcription.
+- [x] App validates `whisper.cpp` binary and model path.
+- [x] Raw transcript segments are persisted with start/end timestamps.
+- [x] Job moves to Waiting Review after successful transcription.
 
 **Verification:**
 
-- [ ] Run parser tests using fixture output.
-- [ ] Run command-wrapper tests with a fake whisper binary.
+- [x] Run parser tests using fixture output.
+- [x] Run command-wrapper tests with a fake whisper binary.
 - [ ] Manual check with a short sample video and a small test model.
 
 **Dependencies:** T12, T13
@@ -492,14 +492,14 @@ High-risk work should happen early enough to expose blockers: Tauri scaffold, SQ
 
 **Acceptance criteria:**
 
-- [ ] SRT timestamps are valid.
-- [ ] VTT timestamps are valid and file includes required header.
-- [ ] Subtitle files are written to the video artifact folder.
+- [x] SRT timestamps are valid.
+- [x] VTT timestamps are valid and file includes required header.
+- [x] Subtitle files are written to the video artifact folder.
 
 **Verification:**
 
-- [ ] Run subtitle formatter unit tests.
-- [ ] Run export artifact tests.
+- [x] Run subtitle formatter unit tests.
+- [x] Run export artifact tests.
 - [ ] Manual open subtitle files in a compatible player.
 
 **Dependencies:** T14

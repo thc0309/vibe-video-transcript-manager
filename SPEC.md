@@ -414,7 +414,7 @@ MVP success:
 - Search results show matching transcript snippets with timestamps and can open the video at that time.
 - User can create searchable general Markdown notes per video.
 - User can export Markdown, Word, JSON, SRT, and VTT.
-- Settings support library folder, provider/API keys, bundled or user-selected FFmpeg path, bundled or user-selected whisper.cpp path, bundled or user-selected model path, quality mode, privacy, storage, and cleanup controls.
+- Settings support library folder, app language (English/Vietnamese), provider/API keys, bundled or user-selected FFmpeg path, bundled or user-selected whisper.cpp path, bundled or user-selected model path, quality mode, privacy, storage, and cleanup controls.
 - Video/audio files are not sent to cloud providers.
 
 ## Open Questions

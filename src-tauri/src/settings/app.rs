@@ -17,6 +17,7 @@ pub struct AppSettings {
     pub default_provider: DefaultProvider,
     pub allow_cloud_summarization: bool,
     pub storage_mode: StorageMode,
+    pub app_language: AppLanguage,
     pub cleanup_temp_files: bool,
     pub chunk_length_seconds: u32,
     pub chunk_overlap_seconds: u32,
@@ -35,6 +36,7 @@ impl Default for AppSettings {
             default_provider: DefaultProvider::Unset,
             allow_cloud_summarization: false,
             storage_mode: StorageMode::Link,
+            app_language: AppLanguage::English,
             cleanup_temp_files: true,
             chunk_length_seconds: 600,
             chunk_overlap_seconds: 10,
@@ -55,6 +57,13 @@ pub enum DefaultProvider {
 pub enum StorageMode {
     Link,
     Copy,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AppLanguage {
+    English,
+    Vietnamese,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -142,7 +151,7 @@ pub fn save_app_settings(path: impl AsRef<Path>, settings: &AppSettings) -> Sett
 }
 
 pub fn validate_processing_settings(settings: &AppSettings) -> SettingsValidation {
-    validate_processing_settings_with_resources(settings, None)
+    validate_processing_settings_with_bundled_tools(settings, None)
 }
 
 pub fn validate_processing_settings_with_resources(
@@ -150,26 +159,28 @@ pub fn validate_processing_settings_with_resources(
     resource_dir: Option<&Path>,
 ) -> SettingsValidation {
     let bundled_tools = resource_dir.map(bundled_processing_tools);
+
+    validate_processing_settings_with_bundled_tools(settings, bundled_tools.as_ref())
+}
+
+pub fn validate_processing_settings_with_bundled_tools(
+    settings: &AppSettings,
+    bundled_tools: Option<&BundledProcessingTools>,
+) -> SettingsValidation {
     let ffmpeg_path_valid = tool_path_is_valid(
         settings.ffmpeg_setup_mode,
         &settings.ffmpeg_path,
-        bundled_tools
-            .as_ref()
-            .map(|tools| tools.ffmpeg_path.as_path()),
+        bundled_tools.map(|tools| tools.ffmpeg_path.as_path()),
     );
     let whisper_cpp_path_valid = tool_path_is_valid(
         settings.whisper_cpp_setup_mode,
         &settings.whisper_cpp_path,
-        bundled_tools
-            .as_ref()
-            .map(|tools| tools.whisper_cpp_path.as_path()),
+        bundled_tools.map(|tools| tools.whisper_cpp_path.as_path()),
     );
     let model_path_valid = tool_path_is_valid(
         settings.model_setup_mode,
         &settings.model_path,
-        bundled_tools
-            .as_ref()
-            .map(|tools| tools.model_path.as_path()),
+        bundled_tools.map(|tools| tools.model_path.as_path()),
     );
     let mut errors = Vec::new();
 
@@ -220,6 +231,24 @@ pub fn bundled_processing_tools(resource_dir: impl AsRef<Path>) -> BundledProces
             .join("binaries")
             .join(platform_sidecar_name("whisper-cli")),
         model_path: resource_dir.join(BUNDLED_MODEL_RELATIVE_PATH),
+    }
+}
+
+pub fn bundled_processing_tools_from_project_dir(
+    project_dir: impl AsRef<Path>,
+) -> BundledProcessingTools {
+    let project_dir = project_dir.as_ref();
+
+    BundledProcessingTools {
+        ffmpeg_path: project_dir
+            .join("binaries")
+            .join(platform_sidecar_name("ffmpeg")),
+        whisper_cpp_path: project_dir
+            .join("binaries")
+            .join(platform_sidecar_name("whisper-cli")),
+        model_path: project_dir
+            .join("resources")
+            .join(BUNDLED_MODEL_RELATIVE_PATH),
     }
 }
 
@@ -319,6 +348,7 @@ mod tests {
             default_provider: DefaultProvider::Gemini,
             allow_cloud_summarization: true,
             storage_mode: StorageMode::Copy,
+            app_language: AppLanguage::Vietnamese,
             cleanup_temp_files: false,
             chunk_length_seconds: 900,
             chunk_overlap_seconds: 20,

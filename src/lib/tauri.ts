@@ -19,6 +19,7 @@ export interface LibrarySettingsSummary {
 export type DefaultProvider = "unset" | "openai" | "gemini";
 export type StorageMode = "link" | "copy";
 export type ToolSetupMode = "choose" | "download" | "bundled";
+export type AppLanguage = "english" | "vietnamese";
 
 export interface SettingsValidation {
   ffmpegPathValid: boolean;
@@ -44,6 +45,7 @@ export interface AppSettingsSummary {
   defaultProvider: DefaultProvider;
   allowCloudSummarization: boolean;
   storageMode: StorageMode;
+  appLanguage: AppLanguage;
   cleanupTempFiles: boolean;
   chunkLengthSeconds: number;
   chunkOverlapSeconds: number;
@@ -62,6 +64,7 @@ export interface AppSettingsInput {
   defaultProvider: DefaultProvider;
   allowCloudSummarization: boolean;
   storageMode: StorageMode;
+  appLanguage: AppLanguage;
   cleanupTempFiles: boolean;
   chunkLengthSeconds: number;
   chunkOverlapSeconds: number;
@@ -74,6 +77,8 @@ export interface AppSettingsInput {
 export interface VideoSummary {
   id: string;
   title: string;
+  description: string | null;
+  tags: string[];
   sourcePath: string;
   libraryPath: string | null;
   storageMode: "linked" | "copied";
@@ -267,6 +272,29 @@ export function importVideoFolder(path: string, storageMode: ImportStorageMode) 
   });
 }
 
+export function updateVideoMetadata(input: {
+  videoId: string;
+  title: string;
+  description?: string;
+  tags: string[];
+}) {
+  if (!isTauriAvailable()) {
+    return Promise.resolve({
+      id: input.videoId,
+      title: input.title,
+      description: input.description?.trim() || null,
+      tags: input.tags,
+      sourcePath: "",
+      libraryPath: null,
+      storageMode: "linked",
+      status: "pending",
+      importedAt: "",
+    } satisfies VideoSummary);
+  }
+
+  return invoke<VideoSummary>("update_video_metadata", { input });
+}
+
 export function listLibraryVideos() {
   if (!isTauriAvailable()) {
     return Promise.resolve([] satisfies VideoSummary[]);
@@ -281,6 +309,54 @@ export function listProcessingJobs() {
   }
 
   return invoke<ProcessingJob[]>("list_processing_jobs");
+}
+
+export function enqueueProcessingJob(videoId: string) {
+  if (!isTauriAvailable()) {
+    return Promise.resolve({
+      id: `job_${videoId}`,
+      videoId,
+      status: "pending",
+      currentStep: "Queued",
+      progressPercent: 0,
+      errorMessage: null,
+      attempts: 0,
+      updatedAt: "",
+    } satisfies ProcessingJob);
+  }
+
+  return invoke<ProcessingJob>("enqueue_processing_job", {
+    input: { videoId },
+  });
+}
+
+export function processProcessingJob(jobId: string) {
+  if (!isTauriAvailable()) {
+    return Promise.resolve({
+      id: jobId,
+      videoId: "",
+      status: "waiting_review",
+      currentStep: "Waiting review",
+      progressPercent: 65,
+      errorMessage: null,
+      attempts: 0,
+      updatedAt: "",
+    } satisfies ProcessingJob);
+  }
+
+  return invoke<ProcessingJob>("process_processing_job", {
+    input: { jobId },
+  });
+}
+
+export function readProcessingLog(jobId: string) {
+  if (!isTauriAvailable()) {
+    return Promise.resolve("");
+  }
+
+  return invoke<string>("read_processing_log", {
+    input: { jobId },
+  });
 }
 
 export function transitionProcessingJob(
@@ -330,6 +406,7 @@ function defaultAppSettings(): AppSettingsSummary {
     defaultProvider: "unset",
     allowCloudSummarization: false,
     storageMode: "link",
+    appLanguage: "english",
     cleanupTempFiles: true,
     chunkLengthSeconds: 600,
     chunkOverlapSeconds: 10,

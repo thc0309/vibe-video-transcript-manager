@@ -2,9 +2,12 @@ import { useEffect, useState } from "react";
 
 import {
   listProcessingJobs,
+  processProcessingJob,
+  readProcessingLog,
   transitionProcessingJob,
   type JobStatus,
   type ProcessingJob,
+  type AppLanguage,
 } from "../../lib/tauri";
 
 export interface QueueApi {
@@ -14,20 +17,33 @@ export interface QueueApi {
     nextStatus: JobStatus,
     errorMessage?: string,
   ) => Promise<ProcessingJob>;
+  processProcessingJob: (jobId: string) => Promise<ProcessingJob>;
+  readProcessingLog: (jobId: string) => Promise<string>;
 }
 
 interface QueueScreenProps {
   api?: QueueApi;
+  language?: AppLanguage;
 }
 
 const defaultApi: QueueApi = {
   listProcessingJobs,
+  processProcessingJob,
+  readProcessingLog,
   transitionProcessingJob,
 };
 
-export function QueueScreen({ api = defaultApi }: QueueScreenProps) {
+export function QueueScreen({
+  api = defaultApi,
+  language = "english",
+}: QueueScreenProps) {
+  const isVietnamese = language === "vietnamese";
   const [jobs, setJobs] = useState<ProcessingJob[]>([]);
-  const [status, setStatus] = useState("Loading queue");
+  const [status, setStatus] = useState(
+    isVietnamese ? "Đang tải hàng đợi" : "Loading queue",
+  );
+  const [activeJobId, setActiveJobId] = useState<string | null>(null);
+  const [jobLogs, setJobLogs] = useState<Record<string, string>>({});
 
   useEffect(() => {
     let isCurrent = true;
@@ -40,26 +56,83 @@ export function QueueScreen({ api = defaultApi }: QueueScreenProps) {
         }
 
         setJobs(records);
-        setStatus(records.length > 0 ? "Queue loaded" : "Queue empty");
+        setStatus(
+          records.length > 0
+            ? isVietnamese
+              ? "Đã tải hàng đợi"
+              : "Queue loaded"
+            : isVietnamese
+              ? "Hàng đợi trống"
+              : "Queue empty",
+        );
       })
       .catch(() => {
         if (isCurrent) {
-          setStatus("Queue unavailable");
+          setStatus(isVietnamese ? "Không thể tải hàng đợi" : "Queue unavailable");
         }
       });
 
     return () => {
       isCurrent = false;
     };
-  }, [api]);
+  }, [api, isVietnamese]);
 
   async function transition(job: ProcessingJob, nextStatus: JobStatus) {
-    setStatus("Updating queue");
-    const updated = await api.transitionProcessingJob(job.id, nextStatus);
+    setActiveJobId(job.id);
+    setStatus(isVietnamese ? "Đang cập nhật hàng đợi" : "Updating queue");
+
+    try {
+      const updated = await api.transitionProcessingJob(job.id, nextStatus);
+      updateJob(updated);
+      setStatus(isVietnamese ? "Đã cập nhật hàng đợi" : "Queue updated");
+    } catch (error) {
+      setStatus(errorMessage(error, isVietnamese ? "Cập nhật hàng đợi lỗi" : "Queue update failed"));
+    } finally {
+      setActiveJobId(null);
+    }
+  }
+
+  async function process(job: ProcessingJob) {
+    setActiveJobId(job.id);
+    setStatus(isVietnamese ? "Đang xử lý job" : "Processing job");
+
+    try {
+      const updated = await api.processProcessingJob(job.id);
+      updateJob(updated);
+      setStatus(isVietnamese ? "Xử lý hoàn tất" : "Processing complete");
+    } catch (error) {
+      setStatus(errorMessage(error, isVietnamese ? "Xử lý lỗi" : "Processing failed"));
+      void loadLog(job);
+      void refreshQueue();
+    } finally {
+      setActiveJobId(null);
+    }
+  }
+
+  async function loadLog(job: ProcessingJob) {
+    setStatus(isVietnamese ? "Đang tải logs" : "Loading logs");
+
+    try {
+      const log = await api.readProcessingLog(job.id);
+      setJobLogs((current) => ({
+        ...current,
+        [job.id]: log || (isVietnamese ? "Không có logs" : "No logs"),
+      }));
+      setStatus(isVietnamese ? "Đã tải logs" : "Logs loaded");
+    } catch (error) {
+      setStatus(errorMessage(error, isVietnamese ? "Không thể tải logs" : "Logs unavailable"));
+    }
+  }
+
+  async function refreshQueue() {
+    const records = await api.listProcessingJobs();
+    setJobs(records);
+  }
+
+  function updateJob(updated: ProcessingJob) {
     setJobs((current) =>
       current.map((record) => (record.id === updated.id ? updated : record)),
     );
-    setStatus("Queue updated");
   }
 
   return (
@@ -67,10 +140,10 @@ export function QueueScreen({ api = defaultApi }: QueueScreenProps) {
       <div className="flex flex-col gap-3 border-b border-stone-300 pb-4 sm:flex-row sm:items-end sm:justify-between">
         <div className="min-w-0">
           <p className="text-xs font-semibold uppercase text-emerald-700">
-            Processing
+            {isVietnamese ? "Xử lý" : "Processing"}
           </p>
           <h3 className="mt-1 text-2xl font-semibold text-slate-950">
-            Processing Queue
+            {isVietnamese ? "Hàng Đợi Xử Lý" : "Processing Queue"}
           </h3>
         </div>
         <p className="text-sm font-semibold text-slate-700" role="status">
@@ -80,7 +153,7 @@ export function QueueScreen({ api = defaultApi }: QueueScreenProps) {
 
       {jobs.length === 0 ? (
         <section className="rounded-md border border-stone-300 bg-white p-6 text-sm font-semibold text-slate-700">
-          No jobs
+          {isVietnamese ? "Không có job" : "No jobs"}
         </section>
       ) : (
         <section className="grid gap-3">
@@ -97,26 +170,45 @@ export function QueueScreen({ api = defaultApi }: QueueScreenProps) {
                   <p className="mt-1 text-sm text-slate-600">{job.currentStep}</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
+                  {job.status === "pending" && (
+                    <button
+                      className="h-9 rounded-md bg-slate-950 px-3 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:bg-slate-500"
+                      disabled={activeJobId === job.id}
+                      onClick={() => void process(job)}
+                      type="button"
+                    >
+                      {activeJobId === job.id
+                        ? isVietnamese
+                          ? "Đang chạy"
+                          : "Running"
+                        : isVietnamese
+                          ? "Chạy"
+                          : "Run"}
+                    </button>
+                  )}
                   {job.status === "failed" && (
                     <button
-                      className="h-9 rounded-md bg-slate-950 px-3 text-sm font-semibold text-white"
+                      className="h-9 rounded-md bg-slate-950 px-3 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:bg-slate-500"
+                      disabled={activeJobId === job.id}
                       onClick={() => void transition(job, "pending")}
                       type="button"
                     >
-                      Retry
+                      {isVietnamese ? "Thử lại" : "Retry"}
                     </button>
                   )}
                   {!["completed", "failed", "cancelled"].includes(job.status) && (
                     <button
-                      className="h-9 rounded-md border border-stone-300 px-3 text-sm font-semibold text-slate-900"
+                      className="h-9 rounded-md border border-stone-300 px-3 text-sm font-semibold text-slate-900 disabled:cursor-not-allowed disabled:text-slate-500"
+                      disabled={activeJobId === job.id}
                       onClick={() => void transition(job, "cancelled")}
                       type="button"
                     >
-                      Cancel
+                      {isVietnamese ? "Hủy" : "Cancel"}
                     </button>
                   )}
                   <button
                     className="h-9 rounded-md border border-stone-300 px-3 text-sm font-semibold text-slate-900"
+                    onClick={() => void loadLog(job)}
                     type="button"
                   >
                     Logs
@@ -132,7 +224,7 @@ export function QueueScreen({ api = defaultApi }: QueueScreenProps) {
                   />
                 </div>
                 <p className="w-28 text-right text-sm font-semibold text-slate-700">
-                  {formatStatus(job.status)}
+                  {formatStatus(job.status, language)}
                 </p>
               </div>
 
@@ -140,6 +232,12 @@ export function QueueScreen({ api = defaultApi }: QueueScreenProps) {
                 <p className="mt-3 rounded-md bg-red-50 px-3 py-2 text-sm font-semibold text-red-800">
                   {job.errorMessage}
                 </p>
+              )}
+
+              {jobLogs[job.id] && (
+                <pre className="mt-3 max-h-72 overflow-auto rounded-md bg-slate-950 p-3 text-xs leading-5 text-slate-100">
+                  {jobLogs[job.id]}
+                </pre>
               )}
             </article>
           ))}
@@ -149,7 +247,35 @@ export function QueueScreen({ api = defaultApi }: QueueScreenProps) {
   );
 }
 
-function formatStatus(status: string) {
+function errorMessage(error: unknown, fallback: string) {
+  if (error instanceof Error) {
+    return error.message;
+  }
+
+  if (typeof error === "string" && error.trim()) {
+    return error;
+  }
+
+  return fallback;
+}
+
+function formatStatus(status: string, language: AppLanguage = "english") {
+  if (language === "vietnamese") {
+    const labels: Record<string, string> = {
+      pending: "Đang chờ",
+      extracting_audio: "Đang tách audio",
+      transcribing: "Đang transcribe",
+      waiting_review: "Chờ review",
+      transcript_approved: "Transcript đã duyệt",
+      summarizing: "Đang tóm tắt",
+      completed: "Hoàn tất",
+      failed: "Lỗi",
+      cancelled: "Đã hủy",
+    };
+
+    return labels[status] ?? status;
+  }
+
   return status
     .split("_")
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))

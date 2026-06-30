@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
-import { listLibraryVideos, type VideoSummary } from "../../lib/tauri";
+import { listLibraryVideos, type AppLanguage, type VideoSummary } from "../../lib/tauri";
 
 export interface LibraryApi {
   listLibraryVideos: () => Promise<VideoSummary[]>;
@@ -8,6 +8,7 @@ export interface LibraryApi {
 
 interface LibraryScreenProps {
   api?: LibraryApi;
+  language?: AppLanguage;
 }
 
 type ViewMode = "list" | "grid";
@@ -18,9 +19,15 @@ const defaultApi: LibraryApi = {
   listLibraryVideos,
 };
 
-export function LibraryScreen({ api = defaultApi }: LibraryScreenProps) {
+export function LibraryScreen({
+  api = defaultApi,
+  language = "english",
+}: LibraryScreenProps) {
+  const isVietnamese = language === "vietnamese";
   const [videos, setVideos] = useState<VideoSummary[]>([]);
-  const [status, setStatus] = useState("Loading library");
+  const [status, setStatus] = useState(
+    isVietnamese ? "Đang tải thư viện" : "Loading library",
+  );
   const [isLoading, setIsLoading] = useState(true);
   const [viewMode, setViewMode] = useState<ViewMode>("list");
   const [statusFilter, setStatusFilter] = useState("all");
@@ -38,12 +45,20 @@ export function LibraryScreen({ api = defaultApi }: LibraryScreenProps) {
         }
 
         setVideos(records);
-        setStatus(records.length > 0 ? "Library loaded" : "Library empty");
+        setStatus(
+          records.length > 0
+            ? isVietnamese
+              ? "Đã tải thư viện"
+              : "Library loaded"
+            : isVietnamese
+              ? "Thư viện trống"
+              : "Library empty",
+        );
       })
       .catch(() => {
         if (isCurrent) {
           setVideos([]);
-          setStatus("Library unavailable");
+          setStatus(isVietnamese ? "Không thể tải thư viện" : "Library unavailable");
         }
       })
       .finally(() => {
@@ -55,7 +70,7 @@ export function LibraryScreen({ api = defaultApi }: LibraryScreenProps) {
     return () => {
       isCurrent = false;
     };
-  }, [api]);
+  }, [api, isVietnamese]);
 
   const statusOptions = useMemo(
     () => Array.from(new Set(videos.map((video) => video.status))).sort(),
@@ -71,9 +86,11 @@ export function LibraryScreen({ api = defaultApi }: LibraryScreenProps) {
       <div className="flex flex-col gap-3 border-b border-stone-300 pb-4 lg:flex-row lg:items-end lg:justify-between">
         <div className="min-w-0">
           <p className="text-xs font-semibold uppercase text-emerald-700">
-            Browse
+            {isVietnamese ? "Duyệt" : "Browse"}
           </p>
-          <h3 className="mt-1 text-2xl font-semibold text-slate-950">Library</h3>
+          <h3 className="mt-1 text-2xl font-semibold text-slate-950">
+            {isVietnamese ? "Thư viện" : "Library"}
+          </h3>
         </div>
         <p className="text-sm font-semibold text-slate-700" role="status">
           {status}
@@ -88,7 +105,7 @@ export function LibraryScreen({ api = defaultApi }: LibraryScreenProps) {
             onClick={() => setViewMode("list")}
             type="button"
           >
-            List view
+            {isVietnamese ? "Dạng list" : "List view"}
           </button>
           <button
             aria-pressed={viewMode === "grid"}
@@ -96,64 +113,66 @@ export function LibraryScreen({ api = defaultApi }: LibraryScreenProps) {
             onClick={() => setViewMode("grid")}
             type="button"
           >
-            Grid view
+            {isVietnamese ? "Dạng grid" : "Grid view"}
           </button>
         </div>
 
         <SelectControl
-          label="Status"
+          label={isVietnamese ? "Trạng thái" : "Status"}
           onChange={setStatusFilter}
           value={statusFilter}
         >
-          <option value="all">All</option>
+          <option value="all">{isVietnamese ? "Tất cả" : "All"}</option>
           {statusOptions.map((status) => (
             <option key={status} value={status}>
-              {formatStatus(status)}
+              {formatStatus(status, language)}
             </option>
           ))}
         </SelectControl>
         <SelectControl
-          label="Storage"
+          label={isVietnamese ? "Lưu trữ" : "Storage"}
           onChange={(value) => setStorageFilter(value as StorageFilter)}
           value={storageFilter}
         >
-          <option value="all">All</option>
+          <option value="all">{isVietnamese ? "Tất cả" : "All"}</option>
           <option value="linked">Linked</option>
           <option value="copied">Copied</option>
         </SelectControl>
         <SelectControl
-          label="Sort"
+          label={isVietnamese ? "Sắp xếp" : "Sort"}
           onChange={(value) => setSortMode(value as SortMode)}
           value={sortMode}
         >
-          <option value="importedDesc">Newest</option>
-          <option value="titleAsc">Title</option>
-          <option value="modeAsc">Storage</option>
+          <option value="importedDesc">{isVietnamese ? "Mới nhất" : "Newest"}</option>
+          <option value="titleAsc">{isVietnamese ? "Tiêu đề" : "Title"}</option>
+          <option value="modeAsc">{isVietnamese ? "Lưu trữ" : "Storage"}</option>
         </SelectControl>
       </div>
 
       {isLoading && (
-        <StatePanel title="Loading videos" tone="neutral" />
+        <StatePanel title={isVietnamese ? "Đang tải video" : "Loading videos"} tone="neutral" />
       )}
-      {!isLoading && status === "Library unavailable" && (
-        <StatePanel title="Library unavailable" tone="danger" />
-      )}
-      {!isLoading && status !== "Library unavailable" && videos.length === 0 && (
-        <StatePanel title="No videos" tone="neutral" />
+      {!isLoading && status === (isVietnamese ? "Không thể tải thư viện" : "Library unavailable") && (
+        <StatePanel title={isVietnamese ? "Không thể tải thư viện" : "Library unavailable"} tone="danger" />
       )}
       {!isLoading &&
-        status !== "Library unavailable" &&
+        status !== (isVietnamese ? "Không thể tải thư viện" : "Library unavailable") &&
+        videos.length === 0 && (
+        <StatePanel title={isVietnamese ? "Không có video" : "No videos"} tone="neutral" />
+      )}
+      {!isLoading &&
+        status !== (isVietnamese ? "Không thể tải thư viện" : "Library unavailable") &&
         videos.length > 0 &&
         visibleVideos.length === 0 && (
-          <StatePanel title="No matching videos" tone="neutral" />
+          <StatePanel title={isVietnamese ? "Không có video phù hợp" : "No matching videos"} tone="neutral" />
         )}
       {!isLoading &&
-        status !== "Library unavailable" &&
+        status !== (isVietnamese ? "Không thể tải thư viện" : "Library unavailable") &&
         visibleVideos.length > 0 &&
         (viewMode === "list" ? (
-          <VideoList videos={visibleVideos} />
+          <VideoList language={language} videos={visibleVideos} />
         ) : (
-          <VideoGrid videos={visibleVideos} />
+          <VideoGrid language={language} videos={visibleVideos} />
         ))}
     </section>
   );
@@ -181,13 +200,21 @@ function filterAndSortVideos(
     });
 }
 
-function VideoList({ videos }: { videos: VideoSummary[] }) {
+function VideoList({
+  language = "english",
+  videos,
+}: {
+  language?: AppLanguage;
+  videos: VideoSummary[];
+}) {
+  const isVietnamese = language === "vietnamese";
+
   return (
     <section className="overflow-hidden rounded-md border border-stone-300 bg-white shadow-sm">
       <div className="grid grid-cols-[minmax(0,1.4fr)_120px_120px] border-b border-stone-200 bg-stone-50 px-4 py-2 text-xs font-semibold uppercase text-slate-500">
         <p>Video</p>
-        <p>Mode</p>
-        <p>Status</p>
+        <p>{isVietnamese ? "Chế độ" : "Mode"}</p>
+        <p>{isVietnamese ? "Trạng thái" : "Status"}</p>
       </div>
       <div className="divide-y divide-stone-200">
         {videos.map((video) => (
@@ -196,9 +223,11 @@ function VideoList({ videos }: { videos: VideoSummary[] }) {
             key={video.id}
           >
             <VideoIdentity video={video} />
-            <p className="text-sm text-slate-700">{formatMode(video.storageMode)}</p>
+            <p className="text-sm text-slate-700">
+              {formatMode(video.storageMode, language)}
+            </p>
             <p className="text-sm font-semibold text-amber-700">
-              {formatStatus(video.status)}
+              {formatStatus(video.status, language)}
             </p>
           </article>
         ))}
@@ -207,7 +236,13 @@ function VideoList({ videos }: { videos: VideoSummary[] }) {
   );
 }
 
-function VideoGrid({ videos }: { videos: VideoSummary[] }) {
+function VideoGrid({
+  language = "english",
+  videos,
+}: {
+  language?: AppLanguage;
+  videos: VideoSummary[];
+}) {
   return (
     <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-label="Video grid">
       {videos.map((video) => (
@@ -218,10 +253,10 @@ function VideoGrid({ videos }: { videos: VideoSummary[] }) {
           <VideoIdentity video={video} />
           <div className="mt-3 flex flex-wrap gap-2 text-xs font-semibold">
             <span className="rounded-md bg-stone-100 px-2 py-1 text-slate-700">
-              {formatMode(video.storageMode)}
+              {formatMode(video.storageMode, language)}
             </span>
             <span className="rounded-md bg-amber-100 px-2 py-1 text-amber-800">
-              {formatStatus(video.status)}
+              {formatStatus(video.status, language)}
             </span>
           </div>
         </article>
@@ -281,11 +316,31 @@ function viewModeButtonClass(isActive: boolean) {
   }`;
 }
 
-function formatMode(mode: VideoSummary["storageMode"]) {
+function formatMode(mode: VideoSummary["storageMode"], language: AppLanguage = "english") {
+  if (language === "vietnamese") {
+    return mode === "linked" ? "Linked" : "Copied";
+  }
+
   return mode === "linked" ? "Linked" : "Copied";
 }
 
-function formatStatus(status: string) {
+function formatStatus(status: string, language: AppLanguage = "english") {
+  if (language === "vietnamese") {
+    const labels: Record<string, string> = {
+      pending: "Đang chờ",
+      extracting_audio: "Đang tách audio",
+      transcribing: "Đang transcribe",
+      transcript_draft: "Transcript draft",
+      waiting_review: "Chờ review",
+      transcript_approved: "Transcript đã duyệt",
+      summarizing: "Đang tóm tắt",
+      completed: "Hoàn tất",
+      failed: "Lỗi",
+    };
+
+    return labels[status] ?? status;
+  }
+
   return status
     .split("_")
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))

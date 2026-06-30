@@ -1,25 +1,34 @@
-import { appRoutes, type AppRouteId } from "../../app/routes";
+import { getAppRoutes, getRouteSections, type AppRouteId } from "../../app/routes";
+import type { AppLanguage } from "../../lib/tauri";
 
 interface SidebarProps {
   activeRouteId: AppRouteId;
+  language?: AppLanguage;
   onRouteChange: (routeId: AppRouteId) => void;
 }
 
-const routeSections = ["Workflows", "Library", "System"] as const;
+export function Sidebar({
+  activeRouteId,
+  language = "english",
+  onRouteChange,
+}: SidebarProps) {
+  const appRoutes = getAppRoutes(language);
+  const routeSections = getRouteSections(language);
 
-export function Sidebar({ activeRouteId, onRouteChange }: SidebarProps) {
   return (
     <aside className="border-b border-slate-200 bg-slate-950 text-slate-100 lg:border-b-0 lg:border-r">
       <div className="flex h-full flex-col gap-4 p-4">
         <div className="rounded-lg border border-white/10 bg-white/5 p-4">
           <p className="text-xs font-semibold uppercase tracking-[0.18em] text-cyan-200">
-            Local Library
+            {language === "vietnamese" ? "Thư viện cục bộ" : "Local Library"}
           </p>
           <h1 className="mt-2 text-lg font-semibold leading-6 text-white">
             Video Knowledge Manager
           </h1>
           <p className="mt-2 text-sm leading-5 text-slate-400">
-            Private video transcripts, summaries, notes, and exports.
+            {language === "vietnamese"
+              ? "Transcript, tóm tắt, ghi chú và export video riêng tư."
+              : "Private video transcripts, summaries, notes, and exports."}
           </p>
         </div>
 
@@ -28,13 +37,13 @@ export function Sidebar({ activeRouteId, onRouteChange }: SidebarProps) {
           className="flex gap-3 overflow-x-auto pb-1 lg:block lg:space-y-5 lg:overflow-visible lg:pb-0"
         >
           {routeSections.map((section) => (
-            <div key={section} className="min-w-52 lg:min-w-0">
+            <div key={section.id} className="min-w-52 lg:min-w-0">
               <p className="mb-2 px-2 text-xs font-medium uppercase tracking-[0.16em] text-slate-500">
-                {section}
+                {section.label}
               </p>
               <div className="space-y-1">
                 {appRoutes
-                  .filter((route) => route.section === section)
+                  .filter((route) => route.section === section.id)
                   .map((route) => {
                     const isActive = route.id === activeRouteId;
 

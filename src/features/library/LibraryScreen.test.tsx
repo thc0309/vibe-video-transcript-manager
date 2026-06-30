@@ -8,6 +8,8 @@ const videos: VideoSummary[] = [
   {
     id: "video_1",
     title: "alpha",
+    description: null,
+    tags: [],
     sourcePath: "C:\\Videos\\alpha.mp4",
     libraryPath: null,
     storageMode: "linked",
@@ -17,6 +19,8 @@ const videos: VideoSummary[] = [
   {
     id: "video_2",
     title: "beta",
+    description: null,
+    tags: [],
     sourcePath: "C:\\Videos\\beta.mp4",
     libraryPath: "C:\\Library\\videos\\video_2\\original.mp4",
     storageMode: "copied",
@@ -26,6 +30,8 @@ const videos: VideoSummary[] = [
   {
     id: "video_3",
     title: "gamma",
+    description: null,
+    tags: [],
     sourcePath: "C:\\Videos\\gamma.mp4",
     libraryPath: null,
     storageMode: "copied",

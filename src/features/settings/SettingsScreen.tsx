@@ -8,6 +8,7 @@ import {
   saveAppSettings,
   type AppSettingsInput,
   type AppSettingsSummary,
+  type AppLanguage,
   type DefaultProvider,
   type LibraryFolderSummary,
   type LibrarySettingsSummary,
@@ -31,6 +32,8 @@ export interface SettingsApi {
 
 interface SettingsScreenProps {
   api?: SettingsApi;
+  language?: AppLanguage;
+  onLanguageChange?: (language: AppLanguage) => void;
 }
 
 const defaultApi: SettingsApi = {
@@ -57,7 +60,12 @@ const folderRows: Array<{
   { label: "Logs", getPath: (folders) => folders.logs },
 ];
 
-export function SettingsScreen({ api }: SettingsScreenProps) {
+export function SettingsScreen({
+  api,
+  language = "english",
+  onLanguageChange,
+}: SettingsScreenProps) {
+  const isVietnamese = language === "vietnamese";
   const settingsApi = useMemo(() => api ?? defaultApi, [api]);
   const [libraryPath, setLibraryPath] = useState("");
   const [libraryFolders, setLibraryFolders] =
@@ -74,6 +82,7 @@ export function SettingsScreen({ api }: SettingsScreenProps) {
   const [defaultProvider, setDefaultProvider] =
     useState<DefaultProvider>("unset");
   const [storageMode, setStorageMode] = useState<StorageMode>("link");
+  const [appLanguage, setAppLanguage] = useState<AppLanguage>(language);
   const [allowCloudSummarization, setAllowCloudSummarization] = useState(false);
   const [cleanupTempFiles, setCleanupTempFiles] = useState(true);
   const [chunkLengthSeconds, setChunkLengthSeconds] = useState(600);
@@ -81,7 +90,9 @@ export function SettingsScreen({ api }: SettingsScreenProps) {
   const [openaiKey, setOpenaiKey] = useState("");
   const [geminiKey, setGeminiKey] = useState("");
   const [validationErrors, setValidationErrors] = useState<string[]>([]);
-  const [status, setStatus] = useState("No library folder selected");
+  const [status, setStatus] = useState(
+    isVietnamese ? "Chưa chọn thư mục thư viện" : "No library folder selected",
+  );
   const [isBusy, setIsBusy] = useState(false);
 
   function applySettings(settings: AppSettingsSummary) {
@@ -94,6 +105,7 @@ export function SettingsScreen({ api }: SettingsScreenProps) {
     setModelSetupMode(settings.modelSetupMode);
     setDefaultProvider(settings.defaultProvider);
     setStorageMode(settings.storageMode);
+    setAppLanguage(settings.appLanguage);
     setAllowCloudSummarization(settings.allowCloudSummarization);
     setCleanupTempFiles(settings.cleanupTempFiles);
     setChunkLengthSeconds(settings.chunkLengthSeconds);
@@ -112,39 +124,63 @@ export function SettingsScreen({ api }: SettingsScreenProps) {
         }
 
         applySettings(settings);
-        setStatus(settings.libraryFolder ? "Settings loaded" : "No library folder selected");
+        if (!settings.libraryFolder) {
+          setLibraryFolders(null);
+          setStatus(isVietnamese ? "Chưa chọn thư mục thư viện" : "No library folder selected");
+          return;
+        }
+
+        setStatus(isVietnamese ? "Đang tải thư mục thư viện" : "Loading library folders");
+        return settingsApi
+          .initializeLibraryFolder(settings.libraryFolder)
+          .then((folders) => {
+            if (!isCurrent) {
+              return;
+            }
+
+            setLibraryFolders(folders);
+            setStatus(isVietnamese ? "Đã tải cài đặt" : "Settings loaded");
+          });
       })
       .catch(() => {
         if (isCurrent) {
-          setStatus("Settings unavailable");
+          setStatus(isVietnamese ? "Không thể tải cài đặt" : "Settings unavailable");
         }
       });
 
     return () => {
       isCurrent = false;
     };
-  }, [settingsApi]);
+  }, [isVietnamese, settingsApi]);
 
   async function handleChooseFolder() {
     setIsBusy(true);
-    setStatus("Opening folder picker");
+    setStatus(isVietnamese ? "Đang mở chọn folder" : "Opening folder picker");
 
     try {
       const path = await settingsApi.chooseLibraryFolder();
 
       if (!path) {
-        setStatus(libraryPath ? "Settings loaded" : "No library folder selected");
+        setStatus(
+          libraryPath
+            ? isVietnamese
+              ? "Đã tải cài đặt"
+              : "Settings loaded"
+            : isVietnamese
+              ? "Chưa chọn thư mục thư viện"
+              : "No library folder selected",
+        );
         return;
       }
 
       setLibraryPath(path);
-      setStatus("Checking folder");
+      setStatus(isVietnamese ? "Đang kiểm tra folder" : "Checking folder");
 
       const folders = await settingsApi.initializeLibraryFolder(path);
       setLibraryFolders(folders);
-      setStatus("Library initialized");
+      setStatus(isVietnamese ? "Đã khởi tạo thư viện" : "Library initialized");
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : "Library setup failed");
+      setStatus(error instanceof Error ? error.message : isVietnamese ? "Thiết lập thư viện lỗi" : "Library setup failed");
     } finally {
       setIsBusy(false);
     }
@@ -152,7 +188,7 @@ export function SettingsScreen({ api }: SettingsScreenProps) {
 
   async function handleSaveSettings() {
     setIsBusy(true);
-    setStatus("Saving settings");
+    setStatus(isVietnamese ? "Đang lưu cài đặt" : "Saving settings");
 
     try {
       const savedSettings = await settingsApi.saveAppSettings({
@@ -166,6 +202,7 @@ export function SettingsScreen({ api }: SettingsScreenProps) {
         defaultProvider,
         allowCloudSummarization,
         storageMode,
+        appLanguage,
         cleanupTempFiles,
         chunkLengthSeconds,
         chunkOverlapSeconds,
@@ -176,11 +213,12 @@ export function SettingsScreen({ api }: SettingsScreenProps) {
       });
 
       applySettings(savedSettings);
+      onLanguageChange?.(savedSettings.appLanguage);
       setOpenaiKey("");
       setGeminiKey("");
-      setStatus("Settings saved");
+      setStatus(isVietnamese ? "Đã lưu cài đặt" : "Settings saved");
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : "Settings save failed");
+      setStatus(error instanceof Error ? error.message : isVietnamese ? "Lưu cài đặt lỗi" : "Settings save failed");
     } finally {
       setIsBusy(false);
     }
@@ -192,26 +230,26 @@ export function SettingsScreen({ api }: SettingsScreenProps) {
     onChange: (value: string) => void,
   ) {
     setIsBusy(true);
-    setStatus(`Choosing ${label}`);
+    setStatus(`${isVietnamese ? "Đang chọn" : "Choosing"} ${label}`);
 
     try {
       const path = await picker();
 
       if (path) {
         onChange(path);
-        setStatus(`${label} selected`);
+        setStatus(`${label} ${isVietnamese ? "đã chọn" : "selected"}`);
       } else {
-        setStatus("Settings loaded");
+        setStatus(isVietnamese ? "Đã tải cài đặt" : "Settings loaded");
       }
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : "File selection failed");
+      setStatus(error instanceof Error ? error.message : isVietnamese ? "Chọn file lỗi" : "File selection failed");
     } finally {
       setIsBusy(false);
     }
   }
 
-  function markDownloadPending(label: string) {
-    setStatus(`${label} download pending`);
+function markDownloadPending(label: string) {
+    setStatus(`${label} ${isVietnamese ? "chưa hỗ trợ tải" : "download pending"}`);
   }
 
   return (
@@ -219,9 +257,11 @@ export function SettingsScreen({ api }: SettingsScreenProps) {
       <div className="flex flex-col gap-3 border-b border-stone-300 pb-4 sm:flex-row sm:items-end sm:justify-between">
         <div className="min-w-0">
           <p className="text-xs font-semibold uppercase text-emerald-700">
-            Controls
+            {isVietnamese ? "Điều khiển" : "Controls"}
           </p>
-          <h3 className="mt-1 text-2xl font-semibold text-slate-950">Settings</h3>
+          <h3 className="mt-1 text-2xl font-semibold text-slate-950">
+            {isVietnamese ? "Cài đặt" : "Settings"}
+          </h3>
         </div>
         <div className="flex flex-wrap gap-2">
           <button
@@ -230,7 +270,7 @@ export function SettingsScreen({ api }: SettingsScreenProps) {
             onClick={handleChooseFolder}
             type="button"
           >
-            {isBusy ? "Working" : "Choose folder"}
+            {isBusy ? (isVietnamese ? "Đang chạy" : "Working") : isVietnamese ? "Chọn folder" : "Choose folder"}
           </button>
           <button
             className="h-10 shrink-0 rounded-md bg-slate-950 px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-500"
@@ -238,7 +278,7 @@ export function SettingsScreen({ api }: SettingsScreenProps) {
             onClick={handleSaveSettings}
             type="button"
           >
-            Save settings
+            {isVietnamese ? "Lưu cài đặt" : "Save settings"}
           </button>
         </div>
       </div>
@@ -248,9 +288,11 @@ export function SettingsScreen({ api }: SettingsScreenProps) {
           <section className="rounded-md border border-stone-300 bg-white p-4 shadow-sm">
             <div className="flex flex-col gap-3">
               <div>
-                <p className="text-sm font-semibold text-slate-950">Library folder</p>
+                <p className="text-sm font-semibold text-slate-950">
+                  {isVietnamese ? "Thư mục thư viện" : "Library folder"}
+                </p>
                 <p className="mt-2 break-all rounded-md border border-stone-200 bg-stone-50 px-3 py-2 text-sm text-slate-700">
-                  {libraryPath || "None"}
+                  {libraryPath || (isVietnamese ? "Không có" : "None")}
                 </p>
               </div>
 
@@ -261,10 +303,14 @@ export function SettingsScreen({ api }: SettingsScreenProps) {
                     key={row.label}
                   >
                     <p className="text-xs font-semibold uppercase text-slate-500">
-                      {row.label}
+                      {isVietnamese ? folderLabelVi(row.label) : row.label}
                     </p>
                     <p className="mt-1 break-all text-sm text-slate-800">
-                      {libraryFolders ? row.getPath(libraryFolders) : "Pending"}
+                      {libraryFolders
+                        ? row.getPath(libraryFolders)
+                        : isVietnamese
+                          ? "Đang chờ"
+                          : "Pending"}
                     </p>
                   </div>
                 ))}
@@ -320,8 +366,17 @@ export function SettingsScreen({ api }: SettingsScreenProps) {
           <section className="rounded-md border border-stone-300 bg-white p-4 shadow-sm">
             <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
               <SelectField
+                id="app-language"
+                label={isVietnamese ? "Ngôn ngữ ứng dụng" : "App language"}
+                onChange={(value) => setAppLanguage(value as AppLanguage)}
+                value={appLanguage}
+              >
+                <option value="english">English</option>
+                <option value="vietnamese">Tiếng Việt</option>
+              </SelectField>
+              <SelectField
                 id="default-provider"
-                label="Default provider"
+                label={isVietnamese ? "Provider mặc định" : "Default provider"}
                 onChange={(value) => setDefaultProvider(value as DefaultProvider)}
                 value={defaultProvider}
               >
@@ -331,7 +386,7 @@ export function SettingsScreen({ api }: SettingsScreenProps) {
               </SelectField>
               <SelectField
                 id="storage-mode"
-                label="Storage mode"
+                label={isVietnamese ? "Chế độ lưu trữ" : "Storage mode"}
                 onChange={(value) => setStorageMode(value as StorageMode)}
                 value={storageMode}
               >
@@ -340,13 +395,13 @@ export function SettingsScreen({ api }: SettingsScreenProps) {
               </SelectField>
               <NumberField
                 id="chunk-length"
-                label="Chunk length"
+                label={isVietnamese ? "Độ dài chunk" : "Chunk length"}
                 onChange={setChunkLengthSeconds}
                 value={chunkLengthSeconds}
               />
               <NumberField
                 id="chunk-overlap"
-                label="Overlap"
+                label={isVietnamese ? "Overlap" : "Overlap"}
                 onChange={setChunkOverlapSeconds}
                 value={chunkOverlapSeconds}
               />
@@ -356,13 +411,13 @@ export function SettingsScreen({ api }: SettingsScreenProps) {
               <CheckboxField
                 checked={allowCloudSummarization}
                 id="cloud-summary"
-                label="Allow cloud summaries"
+                label={isVietnamese ? "Cho phép summary cloud" : "Allow cloud summaries"}
                 onChange={setAllowCloudSummarization}
               />
               <CheckboxField
                 checked={cleanupTempFiles}
                 id="temp-cleanup"
-                label="Clean temp files"
+                label={isVietnamese ? "Dọn file tạm" : "Clean temp files"}
                 onChange={setCleanupTempFiles}
               />
             </div>
@@ -387,7 +442,9 @@ export function SettingsScreen({ api }: SettingsScreenProps) {
         </div>
 
         <aside className="rounded-md border border-stone-300 bg-white p-4 shadow-sm">
-          <p className="text-sm font-semibold text-slate-950">Status</p>
+          <p className="text-sm font-semibold text-slate-950">
+            {isVietnamese ? "Trạng thái" : "Status"}
+          </p>
           <p className="mt-2 text-sm text-slate-700" role="status">
             {status}
           </p>
@@ -401,13 +458,29 @@ export function SettingsScreen({ api }: SettingsScreenProps) {
                 ))}
               </ul>
             ) : (
-              <p className="mt-2 text-sm text-emerald-700">Ready</p>
+              <p className="mt-2 text-sm text-emerald-700">
+                {isVietnamese ? "Sẵn sàng" : "Ready"}
+              </p>
             )}
           </div>
         </aside>
       </div>
     </section>
   );
+}
+
+function folderLabelVi(label: string) {
+  const labels: Record<string, string> = {
+    Database: "Database",
+    Videos: "Videos",
+    Exports: "Exports",
+    Models: "Models",
+    Whisper: "Whisper",
+    Temp: "Temp",
+    Logs: "Logs",
+  };
+
+  return labels[label] ?? label;
 }
 
 interface TextFieldProps {

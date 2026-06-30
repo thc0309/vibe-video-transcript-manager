@@ -4,11 +4,16 @@ import {
   chooseVideoFolder,
   chooseVideoFile,
   discoverVideoFolder,
+  enqueueProcessingJob,
   importVideo,
   importVideoFolder,
+  processProcessingJob,
+  updateVideoMetadata,
   type FolderDiscovery,
   type FolderImportSummary,
   type ImportStorageMode,
+  type AppLanguage,
+  type ProcessingJob,
   type VideoSummary,
 } from "../../lib/tauri";
 
@@ -21,10 +26,19 @@ export interface ImportApi {
     path: string,
     storageMode: ImportStorageMode,
   ) => Promise<FolderImportSummary>;
+  updateVideoMetadata: (input: {
+    videoId: string;
+    title: string;
+    description?: string;
+    tags: string[];
+  }) => Promise<VideoSummary>;
+  enqueueProcessingJob: (videoId: string) => Promise<ProcessingJob>;
+  processProcessingJob: (jobId: string) => Promise<ProcessingJob>;
 }
 
 interface ImportScreenProps {
   api?: ImportApi;
+  language?: AppLanguage;
 }
 
 const defaultApi: ImportApi = {
@@ -33,37 +47,74 @@ const defaultApi: ImportApi = {
   discoverVideoFolder,
   importVideo,
   importVideoFolder,
+  updateVideoMetadata,
+  enqueueProcessingJob,
+  processProcessingJob,
 };
 
-export function ImportScreen({ api = defaultApi }: ImportScreenProps) {
+export function ImportScreen({
+  api = defaultApi,
+  language = "english",
+}: ImportScreenProps) {
+  const isVietnamese = language === "vietnamese";
   const [selectedPath, setSelectedPath] = useState("");
   const [storageMode, setStorageMode] = useState<ImportStorageMode>("linked");
   const [importedVideo, setImportedVideo] = useState<VideoSummary | null>(null);
   const [folderDiscovery, setFolderDiscovery] = useState<FolderDiscovery | null>(null);
   const [folderSummary, setFolderSummary] = useState<FolderImportSummary | null>(null);
-  const [status, setStatus] = useState("No video selected");
+  const [metadataTitle, setMetadataTitle] = useState("");
+  const [metadataDescription, setMetadataDescription] = useState("");
+  const [metadataTags, setMetadataTags] = useState("");
+  const [queuedJob, setQueuedJob] = useState<ProcessingJob | null>(null);
+  const [status, setStatus] = useState(
+    isVietnamese ? "Chưa chọn video" : "No video selected",
+  );
   const [isBusy, setIsBusy] = useState(false);
+
+  function applyImportedVideo(video: VideoSummary | null) {
+    setImportedVideo(video);
+    setMetadataTitle(video?.title ?? "");
+    setMetadataDescription(video?.description ?? "");
+    setMetadataTags(video?.tags.join(", ") ?? "");
+    setQueuedJob(null);
+  }
 
   async function handleChooseVideo() {
     setIsBusy(true);
-    setStatus("Opening file picker");
+    setStatus(isVietnamese ? "Đang mở chọn file" : "Opening file picker");
 
     try {
       const path = await api.chooseVideoFile();
 
       if (!path) {
-        setStatus(selectedPath ? "Video selected" : "No video selected");
+        setStatus(
+          selectedPath
+            ? isVietnamese
+              ? "Đã chọn video"
+              : "Video selected"
+            : isVietnamese
+              ? "Chưa chọn video"
+              : "No video selected",
+        );
         return;
       }
 
       setSelectedPath(path);
-      setStatus(storageMode === "linked" ? "Importing linked video" : "Copying video");
+      setStatus(
+        storageMode === "linked"
+          ? isVietnamese
+            ? "Đang import video linked"
+            : "Importing linked video"
+          : isVietnamese
+            ? "Đang copy video"
+            : "Copying video",
+      );
 
       const video = await api.importVideo(path, storageMode);
-      setImportedVideo(video);
-      setStatus("Video imported");
+      applyImportedVideo(video);
+      setStatus(isVietnamese ? "Đã import video" : "Video imported");
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : "Import failed");
+      setStatus(errorMessage(error, isVietnamese ? "Import lỗi" : "Import failed"));
     } finally {
       setIsBusy(false);
     }
@@ -71,29 +122,77 @@ export function ImportScreen({ api = defaultApi }: ImportScreenProps) {
 
   async function handleChooseFolder() {
     setIsBusy(true);
-    setStatus("Opening folder picker");
+    setStatus(isVietnamese ? "Đang mở chọn folder" : "Opening folder picker");
 
     try {
       const path = await api.chooseVideoFolder();
 
       if (!path) {
-        setStatus("No folder selected");
+        setStatus(isVietnamese ? "Chưa chọn folder" : "No folder selected");
         return;
       }
 
       setSelectedPath(path);
-      setStatus("Scanning folder");
+      setStatus(isVietnamese ? "Đang scan folder" : "Scanning folder");
 
       const discovery = await api.discoverVideoFolder(path);
       setFolderDiscovery(discovery);
-      setStatus("Importing folder");
+      setStatus(isVietnamese ? "Đang import folder" : "Importing folder");
 
       const summary = await api.importVideoFolder(path, storageMode);
       setFolderSummary(summary);
-      setImportedVideo(summary.imported[0] ?? null);
-      setStatus("Folder imported");
+      applyImportedVideo(summary.imported[0] ?? null);
+      setStatus(isVietnamese ? "Đã import folder" : "Folder imported");
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : "Folder import failed");
+      setStatus(errorMessage(error, isVietnamese ? "Import folder lỗi" : "Folder import failed"));
+    } finally {
+      setIsBusy(false);
+    }
+  }
+
+  async function handleSaveDetails() {
+    if (!importedVideo) {
+      return;
+    }
+
+    setIsBusy(true);
+    setStatus(isVietnamese ? "Đang lưu thông tin" : "Saving details");
+
+    try {
+      const updatedVideo = await api.updateVideoMetadata({
+        videoId: importedVideo.id,
+        title: metadataTitle,
+        description: metadataDescription,
+        tags: parseTags(metadataTags),
+      });
+
+      applyImportedVideo(updatedVideo);
+      setStatus(isVietnamese ? "Đã lưu thông tin" : "Details saved");
+    } catch (error) {
+      setStatus(errorMessage(error, isVietnamese ? "Lưu thông tin lỗi" : "Details save failed"));
+    } finally {
+      setIsBusy(false);
+    }
+  }
+
+  async function handleStartProcessing() {
+    if (!importedVideo) {
+      return;
+    }
+
+    setIsBusy(true);
+    setStatus(isVietnamese ? "Đang đưa vào hàng đợi" : "Queueing processing");
+
+    try {
+      const job = await api.enqueueProcessingJob(importedVideo.id);
+      setQueuedJob(job);
+      setStatus(isVietnamese ? "Đang xử lý job" : "Processing job");
+      const processedJob = await api.processProcessingJob(job.id);
+
+      setQueuedJob(processedJob);
+      setStatus(isVietnamese ? "Xử lý hoàn tất" : "Processing complete");
+    } catch (error) {
+      setStatus(errorMessage(error, isVietnamese ? "Xử lý lỗi" : "Processing failed"));
     } finally {
       setIsBusy(false);
     }
@@ -104,7 +203,7 @@ export function ImportScreen({ api = defaultApi }: ImportScreenProps) {
       <div className="flex flex-col gap-3 border-b border-stone-300 pb-4 sm:flex-row sm:items-end sm:justify-between">
         <div className="min-w-0">
           <p className="text-xs font-semibold uppercase text-emerald-700">
-            Intake
+            {isVietnamese ? "Nạp dữ liệu" : "Intake"}
           </p>
           <h3 className="mt-1 text-2xl font-semibold text-slate-950">
             Import Video
@@ -134,7 +233,7 @@ export function ImportScreen({ api = defaultApi }: ImportScreenProps) {
             onClick={handleChooseVideo}
             type="button"
           >
-            {isBusy ? "Working" : "Choose video"}
+            {isBusy ? (isVietnamese ? "Đang chạy" : "Working") : isVietnamese ? "Chọn video" : "Choose video"}
           </button>
           <button
             className="h-10 shrink-0 rounded-md border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-900 shadow-sm transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:text-slate-500"
@@ -142,40 +241,96 @@ export function ImportScreen({ api = defaultApi }: ImportScreenProps) {
             onClick={handleChooseFolder}
             type="button"
           >
-            Choose folder
+            {isVietnamese ? "Chọn folder" : "Choose folder"}
           </button>
         </div>
       </div>
 
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
         <section className="rounded-md border border-stone-300 bg-white p-4 shadow-sm">
-          <p className="text-sm font-semibold text-slate-950">Selected file</p>
+          <p className="text-sm font-semibold text-slate-950">
+            {isVietnamese ? "File đã chọn" : "Selected file"}
+          </p>
           <p className="mt-2 break-all rounded-md border border-stone-200 bg-stone-50 px-3 py-2 text-sm text-slate-700">
-            {selectedPath || "None"}
+            {selectedPath || (isVietnamese ? "Không có" : "None")}
           </p>
 
           {importedVideo && (
-            <div className="mt-4 grid gap-2 md:grid-cols-3">
-              <ImportMetric label="Title" value={importedVideo.title} />
-              <ImportMetric
-                label="Mode"
-                value={formatMode(importedVideo.storageMode)}
+            <div className="mt-4 flex flex-col gap-3">
+              <div className="grid gap-3 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
+                <TextField
+                  id="video-title"
+                  label="Title"
+                  onChange={setMetadataTitle}
+                  value={metadataTitle}
+                />
+                <TextField
+                  id="video-tags"
+                  label="Tags"
+                  onChange={setMetadataTags}
+                  value={metadataTags}
+                />
+              </div>
+              <TextAreaField
+                id="video-description"
+                label="Description"
+                onChange={setMetadataDescription}
+                value={metadataDescription}
               />
-              <ImportMetric
-                label="Status"
-                value={formatStatus(importedVideo.status)}
-              />
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+                <div className="grid flex-1 gap-2 md:grid-cols-2">
+                  <ImportMetric
+                    label="Mode"
+                    value={formatMode(importedVideo.storageMode)}
+                  />
+                  <ImportMetric
+                    label="Status"
+                    value={formatStatus(importedVideo.status)}
+                  />
+                  {queuedJob && (
+                    <ImportMetric
+                      label="Queue"
+                      value={formatStatus(queuedJob.status, language)}
+                    />
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    className="h-10 shrink-0 rounded-md border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-900 shadow-sm transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:text-slate-500"
+                    disabled={isBusy || Boolean(queuedJob)}
+                    onClick={handleStartProcessing}
+                    type="button"
+                  >
+                    {queuedJob
+                      ? formatStatus(queuedJob.status, language)
+                      : isVietnamese
+                        ? "Bắt đầu xử lý"
+                        : "Start processing"}
+                  </button>
+                  <button
+                    className="h-10 shrink-0 rounded-md bg-emerald-700 px-4 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:bg-slate-500"
+                    disabled={isBusy || !metadataTitle.trim()}
+                    onClick={handleSaveDetails}
+                    type="button"
+                  >
+                  {isVietnamese ? "Lưu thông tin" : "Save details"}
+                  </button>
+                </div>
+              </div>
             </div>
           )}
 
           {folderSummary && (
             <div className="mt-4 rounded-md border border-stone-200 bg-stone-50 p-3">
               <p className="text-sm font-semibold text-slate-950">
-                {folderSummary.imported.length} imported, {folderSummary.skipped.length} skipped
+                {folderSummary.imported.length}{" "}
+                {isVietnamese ? "đã import" : "imported"},{" "}
+                {folderSummary.skipped.length} {isVietnamese ? "bỏ qua" : "skipped"}
               </p>
               {folderDiscovery && (
                 <p className="mt-1 text-xs text-slate-600">
-                  {folderDiscovery.supported.length} supported files found
+                  {folderDiscovery.supported.length}{" "}
+                  {isVietnamese ? "file hỗ trợ được tìm thấy" : "supported files found"}
                 </p>
               )}
               <div className="mt-3 grid gap-2 lg:grid-cols-2">
@@ -189,7 +344,7 @@ export function ImportScreen({ api = defaultApi }: ImportScreenProps) {
                 {folderSummary.skipped.map((file) => (
                   <ImportMetric
                     key={file.path}
-                    label="Skipped"
+                    label={isVietnamese ? "Bỏ qua" : "Skipped"}
                     value={`${file.reason}: ${file.path}`}
                   />
                 ))}
@@ -199,7 +354,9 @@ export function ImportScreen({ api = defaultApi }: ImportScreenProps) {
         </section>
 
         <aside className="rounded-md border border-stone-300 bg-white p-4 shadow-sm">
-          <p className="text-sm font-semibold text-slate-950">Status</p>
+          <p className="text-sm font-semibold text-slate-950">
+            {isVietnamese ? "Trạng thái" : "Status"}
+          </p>
           <p className="mt-2 text-sm text-slate-700" role="status">
             {status}
           </p>
@@ -225,13 +382,88 @@ function ImportMetric({ label, value }: ImportMetricProps) {
   );
 }
 
+interface TextFieldProps {
+  id: string;
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+}
+
+function TextField({ id, label, onChange, value }: TextFieldProps) {
+  return (
+    <label className="flex min-w-0 flex-col gap-1 text-sm font-semibold text-slate-950" htmlFor={id}>
+      {label}
+      <input
+        className="h-10 rounded-md border border-stone-300 px-3 text-sm font-normal text-slate-800 outline-none transition focus:border-emerald-600"
+        id={id}
+        onChange={(event) => onChange(event.target.value)}
+        value={value}
+      />
+    </label>
+  );
+}
+
+function TextAreaField({ id, label, onChange, value }: TextFieldProps) {
+  return (
+    <label className="flex min-w-0 flex-col gap-1 text-sm font-semibold text-slate-950" htmlFor={id}>
+      {label}
+      <textarea
+        className="min-h-24 resize-y rounded-md border border-stone-300 px-3 py-2 text-sm font-normal text-slate-800 outline-none transition focus:border-emerald-600"
+        id={id}
+        onChange={(event) => onChange(event.target.value)}
+        value={value}
+      />
+    </label>
+  );
+}
+
 function formatMode(mode: ImportStorageMode) {
   return mode === "linked" ? "Linked" : "Copied";
 }
 
-function formatStatus(status: string) {
+function formatStatus(status: string, language: AppLanguage = "english") {
+  if (language === "vietnamese") {
+    const labels: Record<string, string> = {
+      pending: "Đang chờ",
+      extracting_audio: "Đang tách audio",
+      transcribing: "Đang transcribe",
+      waiting_review: "Chờ review",
+      transcript_draft: "Transcript draft",
+      failed: "Lỗi",
+      completed: "Hoàn tất",
+    };
+
+    return labels[status] ?? status;
+  }
+
   return status
     .split("_")
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join(" ");
+}
+
+function errorMessage(error: unknown, fallback: string) {
+  if (error instanceof Error) {
+    return error.message;
+  }
+
+  if (typeof error === "string" && error.trim()) {
+    return error;
+  }
+
+  return fallback;
+}
+
+function parseTags(tags: string) {
+  const parsedTags: string[] = [];
+
+  for (const tag of tags.split(",")) {
+    const trimmed = tag.trim();
+
+    if (trimmed && !parsedTags.some((existing) => existing.toLowerCase() === trimmed.toLowerCase())) {
+      parsedTags.push(trimmed);
+    }
+  }
+
+  return parsedTags;
 }

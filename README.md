@@ -10,9 +10,10 @@ Install these before running the project:
 
 - Node.js and npm
 - Rust via rustup
-- Microsoft Edge WebView2 Runtime
-- Windows Visual Studio Build Tools with C++ desktop build tools and Windows SDK
-- CMake for macOS `whisper.cpp` CLI builds
+- CMake
+- macOS: Xcode Command Line Tools
+- Windows: Microsoft Edge WebView2 Runtime
+- Windows: Visual Studio Build Tools with C++ desktop build tools and Windows SDK
 
 Bundled runtime tools are prepared by `npm install`:
 
@@ -23,7 +24,75 @@ Bundled runtime tools are prepared by `npm install`:
 The app Settings screen still supports user-selected tool/model paths as an
 override for development or custom builds.
 
-## Install Dependencies
+## Run On macOS
+
+Install system prerequisites:
+
+```bash
+xcode-select --install
+brew install node rustup cmake
+rustup-init
+```
+
+Restart the terminal after `rustup-init`, then verify:
+
+```bash
+node --version
+npm --version
+rustc --version
+cargo --version
+cmake --version
+```
+
+Install project dependencies from the project root:
+
+```bash
+npm install
+```
+
+`npm install` prepares bundled FFmpeg, builds `whisper.cpp`, and downloads the
+default `ggml-large-v3.bin` model. To skip the large model during local setup:
+
+```bash
+VVT_SKIP_MODEL_DOWNLOAD=1 npm install
+```
+
+Run the native Tauri app:
+
+```bash
+npm run tauri -- dev
+```
+
+The macOS app window should open automatically. The Vite dev server also runs at:
+
+```text
+http://localhost:1420/
+```
+
+Run only the web UI:
+
+```bash
+npm run dev
+```
+
+Useful macOS verification commands:
+
+```bash
+npm test
+npm run lint
+npm run build
+cd src-tauri && cargo test
+```
+
+Build a bundled macOS app after assets are prepared:
+
+```bash
+npm run tauri:build:bundled
+```
+
+## Run On Windows
+
+### Install Dependencies
 
 From the project root:
 
@@ -45,7 +114,7 @@ To prepare tools but skip the large model:
 $env:VVT_SKIP_MODEL_DOWNLOAD = "1"; npm.cmd run assets:prepare
 ```
 
-## Run The Desktop App
+### Run The Desktop App
 
 Open a Visual Studio developer shell, or initialize the Visual Studio build environment first:
 
@@ -59,7 +128,7 @@ The Tauri desktop window should open automatically. The Vite dev server also run
 http://localhost:1420/
 ```
 
-## Run The Web UI Only
+### Run The Web UI Only
 
 This runs only the React/Vite frontend in a browser, without the desktop-only Tauri commands:
 

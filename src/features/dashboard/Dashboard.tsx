@@ -1,10 +1,12 @@
 import type { AppRouteId } from "../../app/routes";
+import type { AppLanguage } from "../../lib/tauri";
 
 interface DashboardProps {
+  language?: AppLanguage;
   onRouteChange: (routeId: AppRouteId) => void;
 }
 
-const queueRows = [
+const englishQueueRows = [
   {
     file: "No active jobs",
     step: "Queue is idle",
@@ -22,6 +24,24 @@ const queueRows = [
   },
 ];
 
+const vietnameseQueueRows = [
+  {
+    file: "Không có job đang chạy",
+    step: "Hàng đợi đang rảnh",
+    status: "Sẵn sàng",
+  },
+  {
+    file: "Review transcript",
+    step: "Đang chờ video đã xử lý",
+    status: "Bị chặn",
+  },
+  {
+    file: "AI summary",
+    step: "Cần transcript đã duyệt",
+    status: "Có điều kiện",
+  },
+];
+
 const categoryRows = [
   "Education",
   "Research",
@@ -31,17 +51,22 @@ const categoryRows = [
   "Other",
 ];
 
-export function Dashboard({ onRouteChange }: DashboardProps) {
+export function Dashboard({ language = "english", onRouteChange }: DashboardProps) {
+  const isVietnamese = language === "vietnamese";
+  const queueRows = isVietnamese ? vietnameseQueueRows : englishQueueRows;
+
   return (
     <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
       <section className="rounded-lg border border-slate-200 bg-white p-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h3 className="text-lg font-semibold text-slate-950">
-              Work queue
+              {isVietnamese ? "Hàng đợi công việc" : "Work queue"}
             </h3>
             <p className="mt-1 text-sm text-slate-600">
-              Processing visibility starts here once imports are available.
+              {isVietnamese
+                ? "Trạng thái xử lý sẽ hiển thị tại đây khi có video được import."
+                : "Processing visibility starts here once imports are available."}
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -50,14 +75,14 @@ export function Dashboard({ onRouteChange }: DashboardProps) {
               className="rounded-md bg-slate-950 px-3 py-2 text-sm font-medium text-white hover:bg-slate-800"
               onClick={() => onRouteChange("import")}
             >
-              Import video
+              {isVietnamese ? "Import video" : "Import video"}
             </button>
             <button
               type="button"
               className="rounded-md border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
               onClick={() => onRouteChange("search")}
             >
-              Search
+              {isVietnamese ? "Tìm kiếm" : "Search"}
             </button>
           </div>
         </div>
@@ -66,9 +91,15 @@ export function Dashboard({ onRouteChange }: DashboardProps) {
           <table className="w-full min-w-[640px] border-collapse text-left text-sm">
             <thead className="bg-slate-50 text-xs uppercase tracking-[0.12em] text-slate-500">
               <tr>
-                <th className="px-4 py-3 font-medium">Item</th>
-                <th className="px-4 py-3 font-medium">Current step</th>
-                <th className="px-4 py-3 font-medium">Status</th>
+                <th className="px-4 py-3 font-medium">
+                  {isVietnamese ? "Mục" : "Item"}
+                </th>
+                <th className="px-4 py-3 font-medium">
+                  {isVietnamese ? "Bước hiện tại" : "Current step"}
+                </th>
+                <th className="px-4 py-3 font-medium">
+                  {isVietnamese ? "Trạng thái" : "Status"}
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
@@ -93,13 +124,17 @@ export function Dashboard({ onRouteChange }: DashboardProps) {
       <aside className="grid gap-4">
         <section className="rounded-lg border border-slate-200 bg-white p-4">
           <h3 className="text-base font-semibold text-slate-950">
-            Quick search
+            {isVietnamese ? "Tìm nhanh" : "Quick search"}
           </h3>
           <label className="mt-3 block text-sm font-medium text-slate-700">
-            Search library
+            {isVietnamese ? "Tìm trong thư viện" : "Search library"}
             <input
               className="mt-2 w-full rounded-md border border-slate-300 px-3 py-2 text-sm outline-none focus:border-cyan-700 focus:ring-2 focus:ring-cyan-700/15"
-              placeholder="Transcript, summary, notes, tags"
+              placeholder={
+                isVietnamese
+                  ? "Transcript, tóm tắt, ghi chú, tags"
+                  : "Transcript, summary, notes, tags"
+              }
               type="search"
             />
           </label>
@@ -115,7 +150,7 @@ export function Dashboard({ onRouteChange }: DashboardProps) {
               className="text-sm font-medium text-cyan-800 hover:text-cyan-950"
               onClick={() => onRouteChange("categories")}
             >
-              Manage
+              {isVietnamese ? "Quản lý" : "Manage"}
             </button>
           </div>
           <div className="mt-3 flex flex-wrap gap-2">

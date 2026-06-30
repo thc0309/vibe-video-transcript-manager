@@ -1,26 +1,40 @@
 pub mod db;
+pub mod media;
+pub mod queue;
 pub mod secrets;
 pub mod settings;
 pub mod storage;
+pub mod subtitles;
+pub mod transcription;
 
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use db::jobs::{
+    create_processing_job as create_database_processing_job,
     list_processing_jobs as list_database_processing_jobs,
+    load_processing_job as load_database_processing_job,
     transition_processing_job as transition_database_processing_job, JobStatus, ProcessingJob,
 };
 use db::videos::{
     discover_video_folder as discover_database_video_folder,
     import_copied_video as insert_copied_video, import_linked_video as insert_linked_video,
     import_video_folder as import_database_video_folder, list_videos as list_database_videos,
-    FolderDiscovery, FolderImportSummary, VideoRecord,
+    update_video_metadata as update_database_video_metadata,
+    update_video_status as update_database_video_status, FolderDiscovery, FolderImportSummary,
+    VideoRecord, FAILED_STATUS,
+};
+use queue::processor::{
+    job_log_path, process_processing_job as run_processing_job, read_job_log, ProcessingConfig,
+    ProcessingTools,
 };
 use secrets::{ApiKeyStatus, ApiKeyUpdate, SecretProvider, SecretStore, StubSecretStore};
 use serde::{Deserialize, Serialize};
 use settings::app::{
+    bundled_processing_tools, bundled_processing_tools_from_project_dir,
     load_app_settings as load_settings_file, save_app_settings as save_settings_file,
-    validate_processing_settings_with_resources, AppSettings, DefaultProvider, SettingsValidation,
-    StorageMode, ToolSetupMode,
+    validate_processing_settings_with_bundled_tools, AppLanguage, AppSettings,
+    BundledProcessingTools, DefaultProvider, SettingsValidation, StorageMode, ToolSetupMode,
 };
 use storage::library::{initialize_library_folder as prepare_library_folder, LibraryFolders};
 use tauri::Manager;
@@ -59,6 +73,7 @@ pub struct AppSettingsSummary {
     pub default_provider: DefaultProvider,
     pub allow_cloud_summarization: bool,
     pub storage_mode: StorageMode,
+    pub app_language: AppLanguage,
     pub cleanup_temp_files: bool,
     pub chunk_length_seconds: u32,
     pub chunk_overlap_seconds: u32,
@@ -86,6 +101,7 @@ pub struct AppSettingsInput {
     pub default_provider: DefaultProvider,
     pub allow_cloud_summarization: bool,
     pub storage_mode: StorageMode,
+    pub app_language: AppLanguage,
     pub cleanup_temp_files: bool,
     pub chunk_length_seconds: u32,
     pub chunk_overlap_seconds: u32,
@@ -114,6 +130,33 @@ struct QueueTransitionInput {
     error_message: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EnqueueProcessingInput {
+    video_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProcessProcessingInput {
+    job_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReadProcessingLogInput {
+    job_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct VideoMetadataInput {
+    video_id: String,
+    title: String,
+    description: Option<String>,
+    tags: Vec<String>,
+}
+
 #[tauri::command]
 fn initialize_library_folder(
     app: tauri::AppHandle,
@@ -139,14 +182,14 @@ fn load_library_settings(app: tauri::AppHandle) -> Result<Option<LibrarySettings
 
 #[tauri::command]
 fn load_app_settings(app: tauri::AppHandle) -> Result<AppSettingsSummary, String> {
-    let resource_dir = bundled_resource_dir(&app).ok();
+    let bundled_tools = bundled_processing_tools_for_app(&app);
 
     load_settings_file(settings_file_path(&app)?)
         .map(|settings| {
             AppSettingsSummary::from_settings(
                 settings,
                 ApiKeyStatus::default(),
-                resource_dir.as_deref(),
+                bundled_tools.as_ref(),
             )
         })
         .map_err(|error| error.to_string())
@@ -171,6 +214,7 @@ fn save_app_settings(
     existing.default_provider = input.default_provider;
     existing.allow_cloud_summarization = input.allow_cloud_summarization;
     existing.storage_mode = input.storage_mode;
+    existing.app_language = input.app_language;
     existing.cleanup_temp_files = input.cleanup_temp_files;
     existing.chunk_length_seconds = input.chunk_length_seconds;
     existing.chunk_overlap_seconds = input.chunk_overlap_seconds;
@@ -178,12 +222,12 @@ fn save_app_settings(
     let key_status = save_api_key_inputs(input.api_keys);
     save_settings_file(&settings_path, &existing).map_err(|error| error.to_string())?;
 
-    let resource_dir = bundled_resource_dir(&app).ok();
+    let bundled_tools = bundled_processing_tools_for_app(&app);
 
     Ok(AppSettingsSummary::from_settings(
         existing,
         key_status,
-        resource_dir.as_deref(),
+        bundled_tools.as_ref(),
     ))
 }
 
@@ -243,6 +287,21 @@ fn import_video_folder(
 }
 
 #[tauri::command]
+fn update_video_metadata(
+    app: tauri::AppHandle,
+    input: VideoMetadataInput,
+) -> Result<VideoRecord, String> {
+    update_database_video_metadata(
+        library_database_path(&app)?,
+        &input.video_id,
+        &input.title,
+        input.description.as_deref(),
+        &input.tags,
+    )
+    .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 fn list_library_videos(app: tauri::AppHandle) -> Result<Vec<VideoRecord>, String> {
     list_database_videos(library_database_path(&app)?).map_err(|error| error.to_string())
 }
@@ -250,6 +309,56 @@ fn list_library_videos(app: tauri::AppHandle) -> Result<Vec<VideoRecord>, String
 #[tauri::command]
 fn list_processing_jobs(app: tauri::AppHandle) -> Result<Vec<ProcessingJob>, String> {
     list_database_processing_jobs(library_database_path(&app)?).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn enqueue_processing_job(
+    app: tauri::AppHandle,
+    input: EnqueueProcessingInput,
+) -> Result<ProcessingJob, String> {
+    create_database_processing_job(library_database_path(&app)?, &input.video_id)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn process_processing_job(
+    app: tauri::AppHandle,
+    input: ProcessProcessingInput,
+) -> Result<ProcessingJob, String> {
+    let settings_path = settings_file_path(&app)?;
+    let settings = load_settings_file(&settings_path).map_err(|error| error.to_string())?;
+    let bundled_tools = bundled_processing_tools_for_app(&app);
+    let validation =
+        validate_processing_settings_with_bundled_tools(&settings, bundled_tools.as_ref());
+    let library_root = library_root_path(&app)?;
+    let database_path = library_root.join("database.sqlite");
+
+    if !validation.can_process {
+        let message = validation.errors.join("; ");
+        mark_processing_job_failed(&database_path, &library_root, &input.job_id, &message);
+        return Err(message);
+    }
+
+    let tools = effective_processing_tools(&settings, bundled_tools.as_ref()).map_err(|error| {
+        mark_processing_job_failed(&database_path, &library_root, &input.job_id, &error);
+        error
+    })?;
+    let config = ProcessingConfig {
+        chunk_length_seconds: settings.chunk_length_seconds,
+        chunk_overlap_seconds: settings.chunk_overlap_seconds,
+        cleanup_temp_files: settings.cleanup_temp_files,
+    };
+
+    run_processing_job(&database_path, &library_root, &input.job_id, &tools, config)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn read_processing_log(
+    app: tauri::AppHandle,
+    input: ReadProcessingLogInput,
+) -> Result<String, String> {
+    read_job_log(library_root_path(&app)?, &input.job_id).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -316,7 +425,7 @@ impl AppSettingsSummary {
     fn from_settings(
         settings: AppSettings,
         api_key_status: ApiKeyStatus,
-        resource_dir: Option<&Path>,
+        bundled_tools: Option<&BundledProcessingTools>,
     ) -> Self {
         Self {
             library_folder: settings.library_folder.clone().map(display_path),
@@ -329,17 +438,100 @@ impl AppSettingsSummary {
             default_provider: settings.default_provider,
             allow_cloud_summarization: settings.allow_cloud_summarization,
             storage_mode: settings.storage_mode,
+            app_language: settings.app_language,
             cleanup_temp_files: settings.cleanup_temp_files,
             chunk_length_seconds: settings.chunk_length_seconds,
             chunk_overlap_seconds: settings.chunk_overlap_seconds,
             api_keys: api_key_status.into(),
-            validation: validate_processing_settings_with_resources(&settings, resource_dir),
+            validation: validate_processing_settings_with_bundled_tools(&settings, bundled_tools),
         }
     }
 }
 
-fn bundled_resource_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    app.path().resource_dir().map_err(|error| error.to_string())
+fn bundled_processing_tools_for_app(app: &tauri::AppHandle) -> Option<BundledProcessingTools> {
+    let release_tools = app.path().resource_dir().ok().map(bundled_processing_tools);
+
+    let dev_tools =
+        bundled_processing_tools_from_project_dir(PathBuf::from(env!("CARGO_MANIFEST_DIR")));
+
+    match release_tools {
+        Some(tools) if bundled_tools_have_any_file(&tools) => Some(tools),
+        _ => Some(dev_tools),
+    }
+}
+
+fn bundled_tools_have_any_file(tools: &BundledProcessingTools) -> bool {
+    tools.ffmpeg_path.is_file() || tools.whisper_cpp_path.is_file() || tools.model_path.is_file()
+}
+
+fn effective_processing_tools(
+    settings: &AppSettings,
+    bundled_tools: Option<&BundledProcessingTools>,
+) -> Result<ProcessingTools, String> {
+    Ok(ProcessingTools {
+        ffmpeg_path: effective_tool_path(
+            settings.ffmpeg_setup_mode,
+            &settings.ffmpeg_path,
+            bundled_tools.map(|tools| tools.ffmpeg_path.as_path()),
+            "FFmpeg",
+        )?,
+        whisper_cpp_path: effective_tool_path(
+            settings.whisper_cpp_setup_mode,
+            &settings.whisper_cpp_path,
+            bundled_tools.map(|tools| tools.whisper_cpp_path.as_path()),
+            "whisper.cpp",
+        )?,
+        model_path: effective_tool_path(
+            settings.model_setup_mode,
+            &settings.model_path,
+            bundled_tools.map(|tools| tools.model_path.as_path()),
+            "Model",
+        )?,
+    })
+}
+
+fn effective_tool_path(
+    setup_mode: ToolSetupMode,
+    chosen_path: &Option<PathBuf>,
+    bundled_path: Option<&Path>,
+    label: &str,
+) -> Result<PathBuf, String> {
+    match setup_mode {
+        ToolSetupMode::Choose => chosen_path
+            .clone()
+            .filter(|path| path.is_file())
+            .ok_or_else(|| format!("{label} path must point to an existing file")),
+        ToolSetupMode::Download => Err(format!("Download {label} before processing")),
+        ToolSetupMode::Bundled => bundled_path
+            .map(Path::to_path_buf)
+            .filter(|path| path.is_file())
+            .ok_or_else(|| format!("Bundled {label} file is missing from app resources")),
+    }
+}
+
+fn mark_processing_job_failed(
+    database_path: &Path,
+    library_root: &Path,
+    job_id: &str,
+    message: &str,
+) {
+    let log_path = job_log_path(library_root, job_id);
+
+    if let Some(parent) = log_path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+
+    let _ = fs::write(&log_path, format!("Processing log\nFAILED: {message}\n"));
+
+    if let Ok(job) = load_database_processing_job(database_path, job_id) {
+        let _ = update_database_video_status(database_path, &job.video_id, FAILED_STATUS);
+        let _ = transition_database_processing_job(
+            database_path,
+            job_id,
+            JobStatus::Failed,
+            Some(message.to_string()),
+        );
+    }
 }
 
 impl From<ApiKeyStatus> for ApiKeyStatusSummary {
@@ -398,8 +590,12 @@ pub fn run() {
             import_video,
             discover_video_folder,
             import_video_folder,
+            update_video_metadata,
             list_library_videos,
             list_processing_jobs,
+            enqueue_processing_job,
+            process_processing_job,
+            read_processing_log,
             transition_processing_job
         ])
         .run(tauri::generate_context!())

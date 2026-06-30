@@ -79,6 +79,11 @@ pub fn create_processing_job(
     video_id: &str,
 ) -> JobResult<ProcessingJob> {
     let connection = create_empty_library_database(database_path)?;
+
+    if let Some(existing_job) = get_active_processing_job_for_video(&connection, video_id)? {
+        return Ok(existing_job);
+    }
+
     let id = new_job_id();
 
     connection.execute(
@@ -100,6 +105,16 @@ pub fn list_processing_jobs(database_path: impl AsRef<Path>) -> JobResult<Vec<Pr
     let rows = statement.query_map([], read_processing_job)?;
 
     rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+}
+
+pub fn load_processing_job(
+    database_path: impl AsRef<Path>,
+    job_id: &str,
+) -> JobResult<ProcessingJob> {
+    let connection = create_empty_library_database(database_path)?;
+
+    get_processing_job(&connection, job_id)?
+        .ok_or_else(|| JobError::JobNotFound(job_id.to_string()))
 }
 
 pub fn transition_processing_job(
@@ -151,6 +166,30 @@ pub fn transition_processing_job(
         .ok_or_else(|| JobError::JobNotFound(job_id.to_string()))
 }
 
+pub fn update_processing_job_step(
+    database_path: impl AsRef<Path>,
+    job_id: &str,
+    current_step: &str,
+    progress_percent: u8,
+) -> JobResult<ProcessingJob> {
+    let connection = create_empty_library_database(database_path)?;
+    let updated_rows = connection.execute(
+        "UPDATE processing_jobs
+         SET current_step = ?1,
+             progress_percent = ?2,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE id = ?3",
+        params![current_step, progress_percent.min(100), job_id],
+    )?;
+
+    if updated_rows == 0 {
+        return Err(JobError::JobNotFound(job_id.to_string()));
+    }
+
+    get_processing_job(&connection, job_id)?
+        .ok_or_else(|| JobError::JobNotFound(job_id.to_string()))
+}
+
 fn transition_allowed(from: JobStatus, to: JobStatus) -> bool {
     matches!(
         (from, to),
@@ -181,6 +220,23 @@ fn get_processing_job(connection: &Connection, job_id: &str) -> JobResult<Option
          WHERE id = ?1",
     )?;
     let mut rows = statement.query_map(params![job_id], read_processing_job)?;
+
+    rows.next().transpose().map_err(Into::into)
+}
+
+fn get_active_processing_job_for_video(
+    connection: &Connection,
+    video_id: &str,
+) -> JobResult<Option<ProcessingJob>> {
+    let mut statement = connection.prepare(
+        "SELECT id, video_id, status, current_step, progress_percent, error_message, attempts, updated_at
+         FROM processing_jobs
+         WHERE video_id = ?1
+           AND status NOT IN ('completed', 'failed', 'cancelled')
+         ORDER BY updated_at DESC, created_at DESC
+         LIMIT 1",
+    )?;
+    let mut rows = statement.query_map(params![video_id], read_processing_job)?;
 
     rows.next().transpose().map_err(Into::into)
 }
@@ -350,6 +406,41 @@ mod tests {
         assert_eq!(retried.status, JobStatus::Pending);
         assert_eq!(retried.error_message, None);
         assert_eq!(retried.attempts, 1);
+
+        std::fs::remove_file(database_path).expect("remove temporary database");
+    }
+
+    #[test]
+    fn create_queue_job_reuses_active_job_for_video() {
+        let database_path = temp_database_path("queue-existing-active");
+        seed_video(&database_path);
+        let first = create_processing_job(&database_path, "video_1").expect("create queue job");
+        let second =
+            create_processing_job(&database_path, "video_1").expect("reuse active queue job");
+
+        assert_eq!(first.id, second.id);
+        assert_eq!(
+            list_processing_jobs(&database_path)
+                .expect("list jobs")
+                .len(),
+            1
+        );
+
+        std::fs::remove_file(database_path).expect("remove temporary database");
+    }
+
+    #[test]
+    fn update_queue_job_step_changes_progress_without_status_transition() {
+        let database_path = temp_database_path("queue-step");
+        seed_video(&database_path);
+        let job = create_processing_job(&database_path, "video_1").expect("create queue job");
+
+        let updated = update_processing_job_step(&database_path, &job.id, "Chunking audio", 35)
+            .expect("update job step");
+
+        assert_eq!(updated.status, JobStatus::Pending);
+        assert_eq!(updated.current_step, "Chunking audio");
+        assert_eq!(updated.progress_percent, 35);
 
         std::fs::remove_file(database_path).expect("remove temporary database");
     }

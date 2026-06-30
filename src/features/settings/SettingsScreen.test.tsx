@@ -18,6 +18,7 @@ function defaultSettings(): AppSettingsSummary {
     defaultProvider: "unset",
     allowCloudSummarization: false,
     storageMode: "link",
+    appLanguage: "english",
     cleanupTempFiles: true,
     chunkLengthSeconds: 600,
     chunkOverlapSeconds: 10,
@@ -99,6 +100,9 @@ describe("SettingsScreen", () => {
     expect(screen.getByText(libraryPath)).toBeInTheDocument();
     expect(screen.getByLabelText("FFmpeg path")).toHaveValue("C:\\tools\\ffmpeg.exe");
     expect(screen.getByLabelText("Allow cloud summaries")).toBeChecked();
+    expect(api.initializeLibraryFolder).toHaveBeenCalledWith(libraryPath);
+    expect(screen.getByText(`${libraryPath}\\database.sqlite`)).toBeInTheDocument();
+    expect(screen.getByText(`${libraryPath}\\models\\whisper`)).toBeInTheDocument();
   });
 
   it("saves tool, privacy, and secret fields without keeping key text visible", async () => {
@@ -145,6 +149,7 @@ describe("SettingsScreen", () => {
         modelSetupMode: "choose",
         defaultProvider: "openai",
         allowCloudSummarization: true,
+        appLanguage: "english",
         apiKeys: expect.objectContaining({
           openai: "sk-test-secret",
         }),

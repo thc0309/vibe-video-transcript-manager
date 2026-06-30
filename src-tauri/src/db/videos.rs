@@ -12,6 +12,10 @@ use crate::db::migrations::{create_empty_library_database, DbError};
 pub const LINKED_STORAGE_MODE: &str = "linked";
 pub const COPIED_STORAGE_MODE: &str = "copied";
 pub const PENDING_STATUS: &str = "pending";
+pub const EXTRACTING_AUDIO_STATUS: &str = "extracting_audio";
+pub const TRANSCRIBING_STATUS: &str = "transcribing";
+pub const TRANSCRIPT_DRAFT_STATUS: &str = "transcript_draft";
+pub const FAILED_STATUS: &str = "failed";
 
 const SUPPORTED_VIDEO_EXTENSIONS: &[&str] = &["mp4", "mov", "mkv", "webm", "m4v", "avi"];
 
@@ -20,6 +24,8 @@ const SUPPORTED_VIDEO_EXTENSIONS: &[&str] = &["mp4", "mov", "mkv", "webm", "m4v"
 pub struct VideoRecord {
     pub id: String,
     pub title: String,
+    pub description: Option<String>,
+    pub tags: Vec<String>,
     pub source_path: String,
     pub library_path: Option<String>,
     pub storage_mode: String,
@@ -64,6 +70,7 @@ pub enum VideoImportError {
     SourceIsNotDirectory(PathBuf),
     UnsupportedExtension(PathBuf),
     CopyDestinationExists(PathBuf),
+    InvalidMetadata(String),
     Io(std::io::Error),
 }
 
@@ -102,6 +109,9 @@ impl fmt::Display for VideoImportError {
                     "copy destination already exists: {}",
                     path.display()
                 )
+            }
+            Self::InvalidMetadata(message) => {
+                write!(formatter, "invalid video metadata: {message}")
             }
             Self::Io(error) => write!(formatter, "video file operation failed: {error}"),
         }
@@ -176,13 +186,97 @@ pub fn import_copied_video(
 pub fn list_videos(database_path: impl AsRef<Path>) -> VideoImportResult<Vec<VideoRecord>> {
     let connection = create_empty_library_database(database_path)?;
     let mut statement = connection.prepare(
-        "SELECT id, title, source_path, library_path, storage_mode, status, imported_at
+        "SELECT id, title, description, source_path, library_path, storage_mode, status, imported_at
          FROM videos
          ORDER BY imported_at DESC, created_at DESC",
     )?;
-    let rows = statement.query_map([], read_video_record)?;
+    let rows = statement.query_map([], read_video_base_record)?;
+    let base_records = rows.collect::<Result<Vec<_>, _>>()?;
 
-    rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    base_records
+        .into_iter()
+        .map(|mut record| {
+            record.tags = video_tags(&connection, &record.id)?;
+            Ok(record)
+        })
+        .collect()
+}
+
+pub fn update_video_metadata(
+    database_path: impl AsRef<Path>,
+    video_id: &str,
+    title: &str,
+    description: Option<&str>,
+    tags: &[String],
+) -> VideoImportResult<VideoRecord> {
+    let mut connection = create_empty_library_database(database_path)?;
+    let title = normalize_title(title)?;
+    let description = normalize_description(description);
+    let tags = normalize_tags(tags)?;
+    let transaction = connection.transaction()?;
+    let updated_rows = transaction.execute(
+        "UPDATE videos
+         SET title = ?1, description = ?2, updated_at = CURRENT_TIMESTAMP
+         WHERE id = ?3",
+        params![title, description, video_id],
+    )?;
+
+    if updated_rows == 0 {
+        return Err(rusqlite::Error::QueryReturnedNoRows.into());
+    }
+
+    transaction.execute(
+        "DELETE FROM video_tags WHERE video_id = ?1",
+        params![video_id],
+    )?;
+
+    for tag in tags {
+        transaction.execute(
+            "INSERT OR IGNORE INTO tags (name) VALUES (?1)",
+            params![tag],
+        )?;
+        let tag_id: i64 =
+            transaction.query_row("SELECT id FROM tags WHERE name = ?1", params![tag], |row| {
+                row.get(0)
+            })?;
+        transaction.execute(
+            "INSERT OR IGNORE INTO video_tags (video_id, tag_id, source)
+             VALUES (?1, ?2, 'user')",
+            params![video_id, tag_id],
+        )?;
+    }
+
+    transaction.commit()?;
+    get_video_by_id(&connection, video_id)?.ok_or(rusqlite::Error::QueryReturnedNoRows.into())
+}
+
+pub fn load_video_by_id(
+    database_path: impl AsRef<Path>,
+    video_id: &str,
+) -> VideoImportResult<VideoRecord> {
+    let connection = create_empty_library_database(database_path)?;
+
+    get_video_by_id(&connection, video_id)?.ok_or(rusqlite::Error::QueryReturnedNoRows.into())
+}
+
+pub fn update_video_status(
+    database_path: impl AsRef<Path>,
+    video_id: &str,
+    status: &str,
+) -> VideoImportResult<VideoRecord> {
+    let connection = create_empty_library_database(database_path)?;
+    let updated_rows = connection.execute(
+        "UPDATE videos
+         SET status = ?1, updated_at = CURRENT_TIMESTAMP
+         WHERE id = ?2",
+        params![status, video_id],
+    )?;
+
+    if updated_rows == 0 {
+        return Err(rusqlite::Error::QueryReturnedNoRows.into());
+    }
+
+    get_video_by_id(&connection, video_id)?.ok_or(rusqlite::Error::QueryReturnedNoRows.into())
 }
 
 pub fn discover_video_folder(folder_path: impl AsRef<Path>) -> VideoImportResult<FolderDiscovery> {
@@ -352,25 +446,103 @@ fn get_video_by_id(
     video_id: &str,
 ) -> VideoImportResult<Option<VideoRecord>> {
     let mut statement = connection.prepare(
-        "SELECT id, title, source_path, library_path, storage_mode, status, imported_at
+        "SELECT id, title, description, source_path, library_path, storage_mode, status, imported_at
          FROM videos
          WHERE id = ?1",
     )?;
-    let mut rows = statement.query_map(params![video_id], read_video_record)?;
+    let mut rows = statement.query_map(params![video_id], read_video_base_record)?;
 
-    rows.next().transpose().map_err(Into::into)
+    let Some(mut record) = rows.next().transpose()? else {
+        return Ok(None);
+    };
+
+    record.tags = video_tags(connection, &record.id)?;
+    Ok(Some(record))
 }
 
-fn read_video_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<VideoRecord> {
+fn read_video_base_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<VideoRecord> {
     Ok(VideoRecord {
         id: row.get(0)?,
         title: row.get(1)?,
-        source_path: row.get(2)?,
-        library_path: row.get(3)?,
-        storage_mode: row.get(4)?,
-        status: row.get(5)?,
-        imported_at: row.get(6)?,
+        description: row.get(2)?,
+        tags: Vec::new(),
+        source_path: row.get(3)?,
+        library_path: row.get(4)?,
+        storage_mode: row.get(5)?,
+        status: row.get(6)?,
+        imported_at: row.get(7)?,
     })
+}
+
+fn video_tags(connection: &Connection, video_id: &str) -> VideoImportResult<Vec<String>> {
+    let mut statement = connection.prepare(
+        "SELECT tags.name
+         FROM tags
+         INNER JOIN video_tags ON video_tags.tag_id = tags.id
+         WHERE video_tags.video_id = ?1
+         ORDER BY lower(tags.name), tags.name",
+    )?;
+    let rows = statement.query_map(params![video_id], |row| row.get(0))?;
+
+    rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+}
+
+fn normalize_title(title: &str) -> VideoImportResult<String> {
+    let trimmed = title.trim();
+
+    if trimmed.is_empty() {
+        return Err(VideoImportError::InvalidMetadata(
+            "title is required".to_string(),
+        ));
+    }
+
+    if trimmed.chars().count() > 240 {
+        return Err(VideoImportError::InvalidMetadata(
+            "title must be 240 characters or fewer".to_string(),
+        ));
+    }
+
+    Ok(trimmed.to_string())
+}
+
+fn normalize_description(description: Option<&str>) -> Option<String> {
+    description
+        .map(str::trim)
+        .filter(|description| !description.is_empty())
+        .map(ToString::to_string)
+}
+
+fn normalize_tags(tags: &[String]) -> VideoImportResult<Vec<String>> {
+    let mut normalized = Vec::new();
+
+    for tag in tags {
+        let trimmed = tag.trim();
+
+        if trimmed.is_empty() {
+            continue;
+        }
+
+        if trimmed.chars().count() > 80 {
+            return Err(VideoImportError::InvalidMetadata(
+                "tags must be 80 characters or fewer".to_string(),
+            ));
+        }
+
+        if !normalized
+            .iter()
+            .any(|existing: &String| existing.eq_ignore_ascii_case(trimmed))
+        {
+            normalized.push(trimmed.to_string());
+        }
+    }
+
+    if normalized.len() > 20 {
+        return Err(VideoImportError::InvalidMetadata(
+            "at most 20 tags are allowed".to_string(),
+        ));
+    }
+
+    Ok(normalized)
 }
 
 fn new_video_id() -> String {
@@ -486,6 +658,79 @@ mod tests {
         assert!(library_path.starts_with(library_root.join("videos").join(&record.id)));
 
         fs::remove_dir_all(library_root).expect("remove temporary library");
+        fs::remove_file(video_path).expect("remove temporary video");
+    }
+
+    #[test]
+    fn update_video_metadata_persists_title_description_and_user_tags() {
+        let database_path = unique_temp_path("metadata-library", "sqlite");
+        let video_path = unique_temp_path("metadata-video", "mp4");
+        fs::write(&video_path, b"fake video bytes").expect("write sample video");
+        let record = import_linked_video(&database_path, &video_path).expect("import video");
+
+        let updated = update_video_metadata(
+            &database_path,
+            &record.id,
+            "  Better title  ",
+            Some("  A useful description  "),
+            &[
+                "Manufacturing".to_string(),
+                "chips".to_string(),
+                "manufacturing".to_string(),
+            ],
+        )
+        .expect("update metadata");
+
+        assert_eq!(updated.title, "Better title");
+        assert_eq!(
+            updated.description,
+            Some("A useful description".to_string())
+        );
+        assert_eq!(updated.tags, vec!["chips", "Manufacturing"]);
+
+        let videos = list_videos(&database_path).expect("list videos");
+        assert_eq!(videos[0].title, "Better title");
+        assert_eq!(videos[0].tags, vec!["chips", "Manufacturing"]);
+
+        fs::remove_file(database_path).expect("remove temporary database");
+        fs::remove_file(video_path).expect("remove temporary video");
+    }
+
+    #[test]
+    fn update_video_metadata_rejects_empty_title() {
+        let database_path = unique_temp_path("metadata-empty-title-library", "sqlite");
+        let video_path = unique_temp_path("metadata-empty-title-video", "mp4");
+        fs::write(&video_path, b"fake video bytes").expect("write sample video");
+        let record = import_linked_video(&database_path, &video_path).expect("import video");
+
+        let error = update_video_metadata(&database_path, &record.id, "   ", None, &[])
+            .expect_err("reject empty title");
+
+        assert!(matches!(error, VideoImportError::InvalidMetadata(_)));
+
+        fs::remove_file(database_path).expect("remove temporary database");
+        fs::remove_file(video_path).expect("remove temporary video");
+    }
+
+    #[test]
+    fn update_video_status_persists_processing_state() {
+        let database_path = unique_temp_path("status-library", "sqlite");
+        let video_path = unique_temp_path("status-video", "mp4");
+        fs::write(&video_path, b"fake video bytes").expect("write sample video");
+        let record = import_linked_video(&database_path, &video_path).expect("import video");
+
+        let updated = update_video_status(&database_path, &record.id, TRANSCRIBING_STATUS)
+            .expect("update video status");
+
+        assert_eq!(updated.status, TRANSCRIBING_STATUS);
+        assert_eq!(
+            load_video_by_id(&database_path, &record.id)
+                .expect("load video")
+                .status,
+            TRANSCRIBING_STATUS
+        );
+
+        fs::remove_file(database_path).expect("remove temporary database");
         fs::remove_file(video_path).expect("remove temporary video");
     }
 
