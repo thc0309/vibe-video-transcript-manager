@@ -1,156 +1,113 @@
-# codex-vibe-code
+# Personal Video Knowledge Library
 
-Template chuẩn cho dự án AI Vibe Code chạy trên Codex. Bản này chuyển template Claude gốc sang các convention hiện tại của Codex: `AGENTS.md` cho project instructions, `.agents/skills` cho repo-scoped skills, và `.codex/agents` cho custom subagents.
+Local-first desktop app for importing personal videos, managing a searchable video library, and preparing local transcription workflows with FFmpeg and whisper.cpp.
 
-## Vì sao dùng template này?
+The app is built with Tauri 2, Rust, React, TypeScript, Vite, Tailwind CSS, and SQLite.
 
-- Tối ưu token bằng RTK cho shell output và skill `caveman` khi cần giao tiếp siêu ngắn.
-- Ép quy trình có cấu trúc: `interview -> refine -> spec -> plan -> build -> test -> review -> simplify -> ship`.
-- Dùng Codex skills thay cho prompt dài lặp lại mỗi lần.
-- Giữ source of truth rõ ràng qua `SPEC.md`, `tasks/plan.md`, và `tasks/todo.md`.
-- Có custom agents cho review, security audit, và test strategy khi cần chạy subagents song song.
-- Bắt buộc verify bằng evidence thật trước khi coi một task là xong.
+## Prerequisites
 
-## Cấu trúc
+Install these before running the project:
+
+- Node.js and npm
+- Rust via rustup
+- Microsoft Edge WebView2 Runtime
+- Windows Visual Studio Build Tools with C++ desktop build tools and Windows SDK
+
+Optional runtime tools configured inside the app Settings screen:
+
+- FFmpeg executable
+- whisper.cpp executable
+- Whisper model file, for example `ggml-large-v3.bin`
+
+## Install Dependencies
+
+From the project root:
+
+```powershell
+npm.cmd install
+```
+
+Use `npm.cmd` on Windows if PowerShell blocks `npm.ps1` because of execution policy.
+
+## Run The Desktop App
+
+Open a Visual Studio developer shell, or initialize the Visual Studio build environment first:
+
+```powershell
+cmd /c '"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat" -arch=x64 && npm.cmd run tauri dev'
+```
+
+The Tauri desktop window should open automatically. The Vite dev server also runs at:
 
 ```text
-.
-├── AGENTS.md                     # Durable project instructions loaded by Codex
-├── SPEC.md                       # What and why: features, stack, acceptance criteria
-├── tasks/
-│   ├── plan.md                   # How and order: task plan, AC, verification
-│   └── todo.md                   # Live progress checklist
-├── .agents/
-│   ├── skills/                   # Repo-scoped Codex skills
-│   └── references/               # Reusable checklists
-└── .codex/
-    └── agents/                   # Project custom subagents
+http://localhost:1420/
 ```
 
-## Yêu cầu cài đặt
+## Run The Web UI Only
 
-### Codex
+This runs only the React/Vite frontend in a browser, without the desktop-only Tauri commands:
 
-Cài Codex CLI hoặc dùng Codex app/IDE extension theo tài liệu OpenAI. Sau khi mở repo này trong Codex, project instructions sẽ được đọc từ `AGENTS.md`.
-
-Kiểm tra nhanh:
-
-```bash
-codex --version
-codex --ask-for-approval never "Summarize the current project instructions."
+```powershell
+npm.cmd run dev
 ```
 
-### RTK
-
-[RTK](https://github.com/rtk-ai/rtk) là CLI proxy giúp nén output command.
-
-```bash
-curl -fsSL https://rtk.ai/install.sh | sh
-rtk --version
-rtk gain
-```
-
-## Bắt đầu dự án mới
-
-Clone hoặc copy template:
-
-```bash
-git clone https://github.com/netcoreltd/codex-vibe-code.git my-project
-cd my-project
-rm -f README.md
-rm -rf .git
-```
-
-Mở Codex tại root của dự án:
-
-```bash
-codex
-```
-
-## Workflow chính
-
-### 1. Làm rõ yêu cầu với `$vibe-spec`
-
-Nếu bắt đầu từ ý tưởng mới:
+Open the URL shown by Vite, usually:
 
 ```text
-$vibe-spec
-
-Tôi muốn làm app quản lý công việc cá nhân với Next.js và Supabase.
+http://localhost:1420/
 ```
 
-Nếu onboard vào codebase có sẵn:
+## First-Time App Setup
+
+In the desktop app:
+
+1. Open `Settings`.
+2. Choose a library folder.
+3. Set FFmpeg path using `Browse`.
+4. For `whisper.cpp` and `Model`, choose either `Choose file` or `Download`.
+5. Save settings.
+
+The library folder is initialized with:
 
 ```text
-$vibe-spec
-
-Dự án này đã có source code. Hãy đọc codebase, hiểu kiến trúc, tính năng hiện tại, stack công nghệ, rồi tạo SPEC.md phản ánh đúng trạng thái hiện tại. Sau đó hỏi tôi về tính năng mới cần bổ sung.
+database.sqlite
+videos/
+exports/
+models/
+models/whisper/
+temp/
+logs/
 ```
 
-### 2. Lập kế hoạch với `$vibe-plan`
+## Common Commands
 
-```text
-$vibe-plan
+Run frontend tests:
 
-Trước khi lập kế hoạch, hãy tra cứu phiên bản mới nhất của runtime, framework, dependency chính và Docker image liên quan. Ghi phiên bản đã chọn vào tasks/plan.md kèm lý do.
+```powershell
+npm.cmd run test
 ```
 
-Codex sẽ tạo hoặc cập nhật:
+Run lint:
 
-- `tasks/plan.md`: task chi tiết, acceptance criteria, verification steps, file dự kiến chạm.
-- `tasks/todo.md`: checklist tiến độ ngắn gọn.
-
-### 3. Implement từng task với `$vibe-build`
-
-```text
-$vibe-build T01
+```powershell
+npm.cmd run lint
 ```
 
-Codex chỉ làm task được yêu cầu, chạy verification, cập nhật checklist, rồi dừng ở checkpoint. Nếu code chạm input, auth, data storage, permissions, secrets, hoặc external integrations, Codex phải áp dụng thêm `$security-and-hardening`.
+Build the frontend:
 
-### 4. Test với `$vibe-test`
-
-```text
-$vibe-test
+```powershell
+npm.cmd run build
 ```
 
-Với bug fix, dùng Prove-It pattern: viết test fail trước, xác nhận fail, implement fix, xác nhận pass, chạy regression suite.
+Run Rust tests:
 
-### 5. Review với `$vibe-review`
-
-```text
-$vibe-review
+```powershell
+cd src-tauri
+cmd /c '"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat" -arch=x64 && cargo test'
 ```
 
-Review theo 5 chiều: correctness, readability, architecture, security, performance. Findings phải có file/line và fix recommendation.
+## Notes
 
-### 6. Ship với `$vibe-ship`
-
-```text
-$vibe-ship
-```
-
-Với thay đổi production-bound, yêu cầu Codex spawn `code-reviewer`, `security-auditor`, và `test-engineer` song song, chờ đủ kết quả, rồi synthesize thành GO/NO-GO kèm rollback plan.
-
-## Skills nên gọi thêm theo loại dự án
-
-| Loại dự án | Skill nên kèm theo |
-|------------|--------------------|
-| Backend API, REST/GraphQL, module boundaries | `$api-and-interface-design` |
-| Frontend, UI/UX, component | `$frontend-ui-engineering` |
-| Auth, input, storage, external integrations | `$security-and-hardening` |
-| CI/CD, pipeline, automation | `$ci-cd-and-automation` |
-| Hiệu năng cao | `$performance-optimization` |
-| Cần thông tin framework/library mới nhất | `$source-driven-development` |
-
-## Codex notes
-
-- `AGENTS.md` là file instructions chính. Codex đọc file này khi bắt đầu session.
-- Repo skills được Codex scan từ `.agents/skills` từ working directory lên repo root.
-- Custom agents được định nghĩa bằng TOML trong `.codex/agents`.
-- Codex chỉ spawn subagents khi bạn yêu cầu rõ ràng.
-- Custom slash prompts cũ của Codex vẫn tồn tại nhưng đã deprecated; template này dùng skills để chia sẻ workflow trong repo.
-
-## Credits
-
-Template gốc được tạo trong quá trình Vibe Code tại NETCORE LTD bởi Dung Vo. Bộ skills kế thừa ý tưởng từ [agent-skills](https://github.com/addyosmani/agent-skills) của Addy Osmani và [caveman](https://github.com/JuliusBrussee/caveman) của Julius Brussee, sau đó được chỉnh lại cho Codex.
+- Imported videos, model binaries, temp audio, logs, and user library data should not be committed.
+- API keys should not be committed. Current settings work uses a local stub until the final secret-storage strategy is chosen.
+- If Tauri build fails with missing linker/compiler errors, run commands from a Visual Studio developer shell or call `VsDevCmd.bat` as shown above.

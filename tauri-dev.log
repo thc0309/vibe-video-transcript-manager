@@ -1,0 +1,17 @@
+
+> vibe-video-transcript-manager@0.1.0 tauri
+> tauri dev
+
+     Running BeforeDevCommand (`npm run dev`)
+
+> vibe-video-transcript-manager@0.1.0 dev
+> vite
+
+
+  VITE v8.1.0  ready in 407 ms
+
+  ➜  Local:   http://localhost:1420/
+     Running DevCommand (`cargo  run --no-default-features --color always --`)
+        Info Watching F:\vibe-video-transcript-manager\src-tauri for changes...
+[1m[92m    Finished[0m `dev` profile [unoptimized + debuginfo] target(s) in 0.47s
+[1m[92m     Running[0m `target\debug\vibe-video-transcript-manager.exe`
